@@ -219,6 +219,15 @@
                     (begin (put w2) w2)))))))))))
 
   ; ── commands ──────────────────────────────────────────────────────────
+  ; write the manifest copy it spawns from -> 1, or 0 if it couldn't
+  (define keep (lambda (rel text) (begin (fs-mkdir (state "m")) (match (fs-write rel text) ((ok u) 1) ((err e) 0)))))
+  ; its state can be written: without that it can't record what it handled, and would answer a
+  ; command again each pass (server3, 12-02: sup-state couldn't be made in a root-owned root)
+  ; (a file it can make and remove: its cursor is written through a rename, which needs both)
+  (define writable? (lambda ()
+    (match (fs-write (state "probe") "1")
+      ((ok u) (match (fs-delete (state "probe")) ((ok v) 1) ((err e) 0)))
+      ((err e) 0))))
   (define running? (lambda (id) (match (actor-status id) ((ok s) (if (string=? s "Running") 1 0)) ((err e) 0))))
   ; fetch url -> (list "ok" text) or (list "err" why)
   (define fetch (lambda (url)
@@ -238,9 +247,9 @@
             (if (not (string=? (grants-why (list-get f 1)) "")) (begin (reply "sup.refused" actor "" cmd (grants-why (list-get f 1))) "refused")
             (let (sha (sha256 (list-get f 1)))
               (let (rel (string-append (vector-ref PATHS 2) "/m/" actor "-" (substring sha 0 16) ".toml"))
+                (if (= (keep rel (list-get f 1)) 0)
+                  (begin (reply "sup.refused" actor "" cmd (string-append "couldn't keep the manifest copy under " (vector-ref PATHS 2) "/m: is it writable by this daemon's user?")) "refused")
                 (begin
-                  (fs-mkdir (state "m"))
-                  (fs-write rel (list-get f 1))
                   (match (spawn-actor (string-append (one "root") "/" rel))
                     ((err e) (begin (reply "sup.refused" actor "" cmd (string-append "spawn-actor refused the manifest (sha256 " sha ")")) "refused"))
                     ((ok id)
@@ -249,7 +258,7 @@
                         (fs-append (state "known") (string-append actor " " url "\n"))
                         (let (s (reply "sup.started" actor id cmd (string-append "manifest " url "\nsha256 " sha)))
                           (let (e (life "actor.started" actor id s (string-append "manifest " url "\nsha256 " sha)))
-                            (begin (put (list actor id (dash e) "-" url sha)) "sup.started"))))))))))))))))
+                            (begin (put (list actor id (dash e) "-" url sha)) "sup.started")))))))))))))))))
   ; its record goes first, so the `terminated` that follows isn't taken for an exit
   (define stop (lambda (actor cmd)
     (let (w (record-of actor))
@@ -280,6 +289,8 @@
     (if (handled? id) "already"
       (let (ev (field-read FIELD id))
         (if (= (length ev) 1) (list-get ev 0)
+          ; sup.status is both a command and a reply: its own replies are never commands
+          (if (match (key-public (NAME)) ((ok k) (string=? (list-get ev 2) k)) ((err e) 0)) (begin (mark id) "own reply")
           (let (c (sup-check ev seen))
             (begin
               (mark id)   ; before it acts, so a crash never starts an actor twice
@@ -289,7 +300,7 @@
                     (if (string=? kind "sup.start") (start actor (list-get c 3) id)
                       (if (string=? kind "sup.stop") (stop actor id)
                         (if (string=? kind "sup.restart") (restart actor (list-get c 3) id)
-                          (status actor id))))))))))))))
+                          (status actor id)))))))))))))))
   ; its own reply in the field marks the command answered, so a lost state never acts twice
   (define note-reply (lambda (id)
     (let (ev (field-read FIELD id))
@@ -366,13 +377,14 @@
         ((ok k)
           (if (= (member k (keys-of (NAME)) string=?) 0)
             (string-append "the key " (NAME) " (" (clip k 16) "…) isn't one of " (NAME) "'s in field/ids")
+            (if (= (begin (fs-mkdir (vector-ref PATHS 2)) (fs-mkdir "actors") (writable?)) 0)
+              (string-append (vector-ref PATHS 2) " isn't writable by this daemon's user, so the supervisor won't start: it couldn't record what it handled")
             (begin
-              (fs-mkdir (vector-ref PATHS 2)) (fs-mkdir "actors")
-              ; an actor in its record that is still running is watched again; one that isn't
-              ; (its actors are this session's children, so they end with it) runs again
+              ; an actor in its record that is still running is watched again (actors outlive the
+              ; supervisor's session); one that isn't (a daemon restart ends them all) runs again
               (map (lambda (w) (if (= (running? (list-get w 1)) 1) (begin (monitor (list-get w 1)) (chain-watch (list-get w 1)) 0)
                                  (resume w)))
                    (records))
               (set-interval "pass" 5000)
-              "started")))))))
+              "started"))))))))
 )
