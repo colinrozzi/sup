@@ -22,7 +22,7 @@ sed -i "s/(define FIELD \"127\.0\.0\.1:7800\")/(define FIELD \"127.0.0.1:$NP\")/
 cp $H/supervisor.wisp $R/sup/
 printf '(define on-tick (lambda (name) "tick"))\n(set-interval "t" 1000)\n' > $R/actors/tick/tick/tick.wisp
 PREFIX="http://127.0.0.1:$WP/colinrozzi/"
-printf 'machine desktop\ncommanders colin\nmanifests %s\nroot %s\n' "$PREFIX" "$R" > $R/sup/config
+printf 'machine desktop\ncommanders colin\nmanifests %s\nroot %s\n' "$PREFIX" "$R" > $R/sup/config   # no handlers line: the default list
 printf t > $R/field/node
 printf '[filesystem]\nroot = "%s"\n[keys]\ndir = "%s"\n[http]\nallowed_hosts = ["127.0.0.1"]\n' "$R" "$T/keys" > $T/c.toml
 $TR -p $DP --config $T/c.toml serve > $T/d.log 2>&1 &
@@ -74,6 +74,13 @@ type = "filesystem"
 path = "$G"
 E
 done
+# v6 asks for a process handler; v7 hides a grant in an inline table; v8 in a tab-indented line
+mk() { mkdir -p $W/colinrozzi/tick/$1; { sed -n '1,9p' $W/colinrozzi/tick/v1/tick.toml; printf '%b' "$2"; } > $W/colinrozzi/tick/$1/tick.toml; }
+mk v6 '\n[[handler]]\ntype = "process"\n'
+mk v7 '\nhandler2 = { kind = "x", path = "/" }\n'
+mk v8 '\n\tpath = "/"\n'
+mk v9 '\n[[handler]]\ntype = "runtime"\n'
+
 export DP NP K SS R TR PREFIX
 python3 -I - <<'PY'
 import hashlib, os, socket, subprocess, sys, time
@@ -174,6 +181,10 @@ bad = {
   "a stop when it isn't running": (admit("colin", "sup.stop", "from colin\nactor tick\n"), "isn't running"),
   "a grant of the daemon's root (a tag, under the prefix)": (admit("colin", "sup.start", f"from colin\nactor near\nmanifest {P}tick/v3/tick.toml\n"), "outside " + os.environ["R"] + "/actors/"),
   "a grant of a parent of the daemon's root": (admit("colin", "sup.start", f"from colin\nactor wide\nmanifest {P}tick/v4/tick.toml\n"), "outside " + os.environ["R"] + "/actors/"),
+  "a process handler": (admit("colin", "sup.start", f"from colin\nactor proc\nmanifest {P}tick/v6/tick.toml\n"), "asks for a 'process' handler"),
+  "a runtime handler (spawn, stop, kill, shutdown)": (admit("colin", "sup.start", f"from colin\nactor rt\nmanifest {P}tick/v9/tick.toml\n"), "asks for a 'runtime' handler"),
+  "a grant in an inline table": (admit("colin", "sup.start", f"from colin\nactor inline\nmanifest {P}tick/v7/tick.toml\n"), "in a form this supervisor doesn't read"),
+  "a grant on a tab-indented line": (admit("colin", "sup.start", f"from colin\nactor tabbed\nmanifest {P}tick/v8/tick.toml\n"), "in a form this supervisor doesn't read"),
   "a grant of the field's store": (admit("colin", "sup.start", f"from colin\nactor store\nmanifest {P}tick/v5/tick.toml\n"), "outside " + os.environ["R"] + "/actors/"),
 }
 pass_()

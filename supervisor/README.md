@@ -31,6 +31,13 @@ entries each pass: hash, parent, type, size; Theater keeps no payloads), then `a
   `[http] allowed_hosts` names only GitHub's hosts.
 - **Kept:** the fetched manifest is kept under `sup-state/m/` and spawned from that copy, and its
   sha256 is in `sup.started`, so the field says exactly what ran.
+- **Its handlers:** only the types in the config's `handlers` (without that line: `self timer
+  filesystem http-client message-server random`). Never `runtime`, which in Theater can spawn,
+  stop and kill any actor and shut the runtime down, and never `process`, which runs programs as
+  the daemon's user.
+- **Read closed:** a manifest that says `path` or `type` anywhere other than its own
+  `KEY = "..."` line (a tab-indented line, an inline table, a quoted key, a comment) is refused,
+  so no grant goes unread.
 - **Its files:** Theater keeps a child's filesystem grant inside its spawner's (the daemon's
   root), so actors get `ROOT/actors/`. A manifest granting any other path (the root itself, the
   field's `field/` store and ids, `sup/`, a parent of the root) is refused: actors share this
@@ -53,6 +60,7 @@ exists. On server3 the code and config (`sup/`) are root's, read-only to the dae
 
 It runs a throwaway daemon and node, a local web server for the manifests, and a tiny ticking Wisp
 actor. It covers start, chained events, status, stop, restart from the last manifest, a deploy
-to v2, an unrequested kill as `actor.exited`, ten refusals (a stranger's key, a branch, a foreign
-prefix, `..`, a bad name, no manifest, not running, and grants of the root, a parent of it and
-the field's store), and a lost state that answers nothing twice.
+to v2, an unrequested kill as `actor.exited`, fourteen refusals (a stranger's key, a branch, a foreign
+prefix, `..`, a bad name, no manifest, not running, grants of the root, a parent of it and
+the field's store, process and runtime handlers, and grants in an inline table or a tab-indented
+line), and a lost state that answers nothing twice.
