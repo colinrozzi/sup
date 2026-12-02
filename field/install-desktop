@@ -19,6 +19,15 @@ TR=${THEATER_REPL:-$HOME/.local/bin/theater-repl}; PORT=${SUP_PORT:-7791}; NODE=
 UNIT=${SUP_UNIT-sup-field}   # SUP_UNIT= (empty): no systemd unit; the daemon runs in the background (test-field)
 CMDS=${SUP_COMMANDERS:-$H/commanders}; SUPS=${SUP_SUPERVISORS:-$H/supervisors}
 mkdir -p "$ROOT/experiment/field" "$ROOT/field" "$KEYS"; chmod 700 "$KEYS"
+# what each part runs, hashed before and after this install: a rerun restarts only what changed,
+# and the whole daemon only when its config did, since that ends every actor the supervisor runs
+part() { { case $1 in
+  daemon) cat "$ROOT/../daemon.toml" "$HOME/.config/systemd/user/$UNIT.service" ;;
+  node) cat "$ROOT/serve-node.wisp" "$ROOT"/experiment/field/*.wisp ;;
+  peer) cat "$ROOT/serve-peer.wisp" "$ROOT"/experiment/field/*.wisp ;;
+  supervisor) cat "$ROOT/serve-supervisor.wisp" "$ROOT"/sup/* "$ROOT"/experiment/field/*.wisp ;;
+  esac 2>/dev/null; true; } | sha256sum; }   # (a part not there yet hashes as empty, not as an error under pipefail)
+declare -A was; for x in daemon node peer supervisor; do was[$x]=$(part $x); done
 cp "$FIELD"/*.wisp "$ROOT/experiment/field/"
 sed -i 's/(define FIELD "127\.0\.0\.1:7800")/(define FIELD "127.0.0.1:7820")/' "$ROOT/experiment/field/client.wisp"
 grep -q '(define FIELD "127.0.0.1:7820")' "$ROOT/experiment/field/client.wisp" || { echo "install-desktop: client.wisp's FIELD line has changed; fix the sed"; exit 1; }
@@ -63,9 +72,20 @@ WantedBy=default.target
 SVC
   systemctl --user daemon-reload
   systemctl --user enable "$UNIT.service" >/dev/null 2>&1 || true
-  systemctl --user restart "$UNIT.service"
-elif ! ss -ltn | grep -q ":$PORT "; then
-  "$TR" -p "$PORT" --config "$ROOT/../daemon.toml" serve > "$ROOT/../daemon.log" 2>&1 &
+fi
+if ! ss -ltn | grep -q ":$PORT "; then
+  if [ -n "$UNIT" ]; then systemctl --user restart "$UNIT.service"
+  else "$TR" -p "$PORT" --config "$ROOT/../daemon.toml" serve > "$ROOT/../daemon.log" 2>&1 & fi
+elif [ "$(part daemon)" != "${was[daemon]}" ]; then
+  echo "install-desktop: the daemon's config changed, so the whole daemon restarts: every actor the supervisor ran has ended (start them again with sup)"
+  if [ -n "$UNIT" ]; then systemctl --user restart "$UNIT.service"
+  else "$TR" -p "$PORT" down >/dev/null 2>&1; sleep 1; "$TR" -p "$PORT" --config "$ROOT/../daemon.toml" serve > "$ROOT/../daemon.log" 2>&1 & fi
+else
+  for x in node peer supervisor; do
+    [ "$(part $x)" = "${was[$x]}" ] && continue
+    [ $x = supervisor ] && echo "install-desktop: the supervisor's code changed, so it restarts: the actors it ran have ended (start them again with sup)"
+    "$TR" -p "$PORT" stop "$x" >/dev/null 2>&1; "$TR" -p "$PORT" start "$x" >/dev/null && echo "install-desktop: restarted $x"
+  done
 fi
 for i in $(seq 1 40); do ss -ltn | grep -q ":$PORT " && break; sleep 0.5; done
 s=$($TR -p $PORT new install)
