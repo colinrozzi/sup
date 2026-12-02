@@ -1,0 +1,4 @@
+id/ @SUP_DESKTOP@
+sup/ id
+actors/desktop/ @SUP_DESKTOP@
+actors/server3/ @SUP_SERVER3@

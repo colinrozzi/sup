@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# install-desktop — the supervisors' field on the desktop (sup 0261). Idempotent; no sudo.
+#   - its own theater-repl daemon on 127.0.0.1:7791 (systemd --user unit sup-field), root
+#     ~/work/sup-field/root, keys ~/.local/share/sup-field/keys; services: the node
+#     (127.0.0.1:7820) and the peer to server3's node through its gate on :7444;
+#   - in that root: the field's Wisp code (FIELD, default ~/work/experiment/field) at
+#     experiment/field/, its client pointed at this node; the rules, made from rules.in and
+#     the supervisors file;
+#   - its key sup.desktop, made once: the one id/ registrar, the gate's challenge key, and the
+#     signer of the desktop supervisor's replies and actors/desktop/ (0262);
+#   - the first ids: the commanders file's names and keys, and sup.<machine> for every line of
+#     the supervisors file, each an id.key signed by sup.desktop, once.
+# It prints sup.desktop's line for the supervisors file the first time; commit it, then run
+# this again so the rules name it (and server3's install, so its rules do too).
+set -euo pipefail
+H=$(cd "$(dirname "$0")" && pwd); FIELD=${FIELD:-$HOME/work/experiment/field}
+ROOT=${SUP_ROOT:-$HOME/work/sup-field/root}; KEYS=${SUP_KEYS:-$HOME/.local/share/sup-field/keys}
+TR=${THEATER_REPL:-$HOME/.local/bin/theater-repl}; PORT=${SUP_PORT:-7791}; NODE=${SUP_NODE:-127.0.0.1:7820}
+UNIT=${SUP_UNIT-sup-field}   # SUP_UNIT= (empty): no systemd unit; the daemon runs in the background (test-field)
+CMDS=${SUP_COMMANDERS:-$H/commanders}; SUPS=${SUP_SUPERVISORS:-$H/supervisors}
+mkdir -p "$ROOT/experiment/field" "$ROOT/field" "$KEYS"; chmod 700 "$KEYS"
+cp "$FIELD"/*.wisp "$ROOT/experiment/field/"
+sed -i 's/(define FIELD "127\.0\.0\.1:7800")/(define FIELD "127.0.0.1:7820")/' "$ROOT/experiment/field/client.wisp"
+grep -q '(define FIELD "127.0.0.1:7820")' "$ROOT/experiment/field/client.wisp" || { echo "install-desktop: client.wisp's FIELD line has changed; fix the sed"; exit 1; }
+sed "s/127\.0\.0\.1:7820/$NODE/" "$H/serve-node.wisp" > "$ROOT/serve-node.wisp"
+sed "s/127\.0\.0\.1:7820/$NODE/" "$H/desktop/serve-peer.wisp" > "$ROOT/serve-peer.wisp"
+printf desktop > "$ROOT/field/node"
+cat > "$ROOT/../daemon.toml" <<TOML
+# the supervisors' field's daemon on the desktop (sup/field/install-desktop writes this)
+[filesystem]
+root = "$ROOT"
+[keys]
+dir = "$KEYS"
+[[service]]
+name = "node"
+start = "serve-node.wisp"
+[[service]]
+name = "peer"
+start = "serve-peer.wisp"
+TOML
+if [ -n "$UNIT" ]; then
+  mkdir -p "$HOME/.config/systemd/user"
+  cat > "$HOME/.config/systemd/user/$UNIT.service" <<SVC
+[Unit]
+Description=the supervisors' field on the desktop (sup 0261): its node, peered with server3's
+[Service]
+ExecStart=$TR -p $PORT --config $ROOT/../daemon.toml serve
+Restart=on-failure
+[Install]
+WantedBy=default.target
+SVC
+  systemctl --user daemon-reload
+  systemctl --user enable "$UNIT.service" >/dev/null 2>&1 || true
+  systemctl --user restart "$UNIT.service"
+elif ! ss -ltn | grep -q ":$PORT "; then
+  "$TR" -p "$PORT" --config "$ROOT/../daemon.toml" serve > "$ROOT/../daemon.log" 2>&1 &
+fi
+for i in $(seq 1 40); do ss -ltn | grep -q ":$PORT " && break; sleep 0.5; done
+s=$($TR -p $PORT new install)
+trap '$TR -p $PORT stop "$s" >/dev/null 2>&1 || true' EXIT
+pub=$($TR -p $PORT eval "$s" '(match (key-public "sup.desktop") ((ok p) p) ((err e) (match (key-new "sup.desktop") ((ok p) p) ((err x) ""))))' | tr -d '"')
+[ ${#pub} = 64 ] || { echo "install-desktop: no key sup.desktop: $pub"; exit 1; }
+# the rules (render-rules, shared with install-server3): this daemon's key stands for desktop
+# until the supervisors file names it
+grep -qs "^desktop " "$SUPS" && ! grep -qs "^desktop $pub" "$SUPS" && { echo "install-desktop: the supervisors file names another key for desktop, not this daemon's (${pub:0:12})"; exit 1; }
+{ grep -v "^desktop " "$SUPS"; echo "desktop $pub"; } > "$ROOT/../supervisors.now"
+"$H/render-rules" "$H/rules.in" "$ROOT/../supervisors.now" "$CMDS" > "$ROOT/field/rules"
+# the first ids, each once: an id.key in id/<name> signed by sup.desktop (the registrar), admitted
+# straight into this node (no node-chat in this field: a signing service is what doc/agent-keys warns of)
+python3 -I - "$TR" "$PORT" "$s" "$NODE" "$pub" "$CMDS" "$SUPS" "$ROOT/field/ids" <<'PY'
+import hashlib, os, re, socket, subprocess, sys, time
+tr, port, sess, node, mine, cmds, sups, ids = sys.argv[1:]
+want = [("sup.desktop", mine, "supervisor")]
+for l in open(sups):
+    w = l.split()
+    if len(w) >= 2 and not l.startswith("#") and w[0] != "desktop":
+        want.append((f"sup.{w[0]}", w[1], "supervisor"))
+for l in open(cmds):
+    w = l.split()
+    if len(w) >= 2 and not l.startswith("#"):
+        want.append((w[0], w[1], w[2] if len(w) > 2 else ""))
+def have(name, key):
+    p = os.path.join(ids, name, "keys")
+    return os.path.exists(p) and any(x.split()[:1] == [key] for x in open(p))
+for name, key, label in want:
+    if not re.fullmatch(r"[a-z][a-z0-9.-]{0,63}", name) or not re.fullmatch(r"[0-9a-f]{64}", key):
+        sys.exit(f"install-desktop: bad id line: {name} {key}")
+    if have(name, key):
+        continue
+    body = f"from {name}\nkey {key}\nlabel {label}\n"
+    text = f"field 1\nauthor {mine}\nscope id/{name}\nkind id.key\ntime {int(time.time() * 1000)}\nbody {len(body.encode())}\n{body}"
+    eid = hashlib.sha256(text.encode()).hexdigest()
+    sig = subprocess.run([tr, "-p", port, "eval", sess, f'(match (sign "sup.desktop" "{eid}") ((ok v) v) ((err e) e))'],
+                         capture_output=True, text=True).stdout.strip().strip('"')
+    c = socket.create_connection(tuple(node.rsplit(":", 1)[0:1]) + (int(node.rsplit(":", 1)[1]),))
+    c.sendall(f"admit {sig} {len(text.encode())}\n".encode() + text.encode())
+    r = c.recv(4096).decode().strip(); c.close()
+    if not r.startswith("ok"):
+        sys.exit(f"install-desktop: {name}'s id.key was refused: {r[:120]}")
+    print(f"registered {name} {key[:12]}")
+PY
+grep -qs "^desktop $pub" "$SUPS" || echo "install-desktop: add this line to field/supervisors and commit it: desktop $pub"
+echo "sup-field: daemon on 127.0.0.1:$PORT, node $NODE, key sup.desktop ${pub:0:16}…, rules $ROOT/field/rules"

@@ -1,0 +1,60 @@
+#!/usr/bin/env bash
+# test-field — install-desktop on a throwaway daemon (its own root, keys and free ports; never
+# :7791 or :7820), then what the supervisors' field's rules admit (sup 0261):
+#   - the install registers the commanders and sup.<machine>, each once (a second run adds nothing);
+#   - a rule line whose machine has no key yet is left out, and appears once it has one;
+#   - sup/<machine>: a registered id may write, an unregistered key may not;
+#   - actors/<machine>/: only that machine's supervisor key, not a commander, not another machine's;
+#   - id/: only sup.desktop registers; a commander can't register anyone.
+#   test-field [FIELD]   (FIELD: a field checkout, default ~/work/experiment/field)
+set -u
+H=$(cd "$(dirname "$0")" && pwd); export FIELD=${1:-${FIELD:-$HOME/work/experiment/field}}
+TR=${THEATER_REPL:-$HOME/.local/bin/theater-repl}
+free() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+T=$(mktemp -d); P=$(free); N=$(free)
+trap '"$TR" -p "$P" down >/dev/null 2>&1; rm -rf "${T:?}"' EXIT   # our own daemon only: its port was free
+export SUP_ROOT=$T/root SUP_KEYS=$T/keys SUP_PORT=$P SUP_NODE=127.0.0.1:$N SUP_UNIT= THEATER_REPL=$TR
+export SUP_COMMANDERS=$T/commanders SUP_SUPERVISORS=$T/supervisors
+printf '# test\n' > "$SUP_COMMANDERS"; printf '# test\n' > "$SUP_SUPERVISORS"
+fails=0; fail() { echo "FAIL $*"; fails=$((fails + 1)); }
+out=$("$H/install-desktop" 2>&1) || { echo "$out"; fail "the first install"; exit 1; }
+grep -q "^actors/server3/" "$T/root/field/rules" && fail "a rule for server3 before it has a key"
+grep -q "^actors/desktop/ [0-9a-f]\{64\}$" "$T/root/field/rules" || fail "no actors/desktop/ rule: $(cat "$T/root/field/rules")"
+K=$("$TR" -p "$P" new test)
+key() { "$TR" -p "$P" eval "$K" "(match (key-public \"$1\") ((ok p) p) ((err e) (match (key-new \"$1\") ((ok p) p) ((err x) \"\"))))" | tr -d '"'; }
+CMDR=$(key id.cmdr); S3=$(key sup.server3); STRANGER=$(key id.stranger)
+printf 'cmdr %s agent\n' "$CMDR" >> "$SUP_COMMANDERS"; printf 'server3 %s\n' "$S3" >> "$SUP_SUPERVISORS"
+out=$("$H/install-desktop" 2>&1) || { echo "$out"; fail "the second install"; }
+echo "$out" | grep -q "registered cmdr" && echo "$out" | grep -q "registered sup.server3" || fail "the second install didn't register cmdr and sup.server3: $out"
+grep -q "^actors/server3/ $S3$" "$T/root/field/rules" || fail "no actors/server3/ rule once server3 has a key"
+out=$("$H/install-desktop" 2>&1); echo "$out" | grep -q "registered" && fail "a third install registered again: $out"
+python3 -I - "$TR" "$P" "$K" "$N" <<'PY' || fail "the rules don't admit as 0261 says"
+import hashlib, socket, subprocess, sys, time
+tr, port, sess, node = sys.argv[1:]
+def pub(k):
+    return subprocess.run([tr, "-p", port, "eval", sess, f'(match (key-public "{k}") ((ok p) p) ((err e) e))'], capture_output=True, text=True).stdout.strip().strip('"')
+def admit(k, scope, kind, body):
+    text = f"field 1\nauthor {pub(k)}\nscope {scope}\nkind {kind}\ntime {int(time.time() * 1000)}\nbody {len(body.encode())}\n{body}"
+    eid = hashlib.sha256(text.encode()).hexdigest()
+    sig = subprocess.run([tr, "-p", port, "eval", sess, f'(match (sign "{k}" "{eid}") ((ok v) v) ((err e) e))'], capture_output=True, text=True).stdout.strip().strip('"')
+    c = socket.create_connection(("127.0.0.1", int(node))); c.sendall(f"admit {sig} {len(text.encode())}\n".encode() + text.encode())
+    r = c.recv(4096).decode().strip(); c.close(); return r.startswith("ok"), r[:70]
+cases = [
+    ("a commander's command in sup/desktop", admit("id.cmdr", "sup/desktop", "sup.start", "from cmdr\nactor heartbeat\nmanifest https://x\n"), True),
+    ("a supervisor's reply in sup/desktop", admit("sup.desktop", "sup/desktop", "sup.started", "from sup.desktop\nactor heartbeat\n"), True),
+    ("an unregistered key in sup/desktop", admit("id.stranger", "sup/desktop", "sup.start", "from stranger\nactor x\n"), False),
+    ("an unregistered key claiming a commander's name", admit("id.stranger", "sup/desktop", "sup.start", "from cmdr\nactor x\n"), False),
+    ("the desktop's supervisor in actors/desktop/", admit("sup.desktop", "actors/desktop/heartbeat", "actor.started", "from sup.desktop\n"), True),
+    ("a commander in actors/desktop/", admit("id.cmdr", "actors/desktop/heartbeat", "actor.started", "from cmdr\n"), False),
+    ("server3's supervisor in actors/desktop/", admit("sup.server3", "actors/desktop/heartbeat", "actor.started", "from sup.server3\n"), False),
+    ("server3's supervisor in actors/server3/", admit("sup.server3", "actors/server3/heartbeat", "actor.started", "from sup.server3\n"), True),
+    ("the desktop's supervisor in actors/server3/", admit("sup.desktop", "actors/server3/heartbeat", "actor.started", "from sup.desktop\n"), False),
+    ("a commander registering a name", admit("id.cmdr", "id/newname", "id.key", f"from newname\nkey {pub('id.stranger')}\nlabel x\n"), False),
+    ("a commander adding a key to itself", admit("id.cmdr", "id/cmdr", "id.key", f"from cmdr\nkey {pub('id.stranger')}\nlabel x\n"), False),
+    ("a scope no rule names", admit("id.cmdr", "chat/main", "msg", "from cmdr\n\nhi"), False),
+]
+bad = [(n, r) for n, (ok, r), want in cases if ok != want]
+for n, r in bad: print("wrong:", n, r)
+sys.exit(1 if bad else 0)
+PY
+[ $fails = 0 ] && echo "test-field: ok" || { echo "test-field: FAILED ($fails)"; exit 1; }

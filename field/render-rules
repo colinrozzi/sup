@@ -1,0 +1,26 @@
+#!/usr/bin/env python3
+"""render-rules RULES.IN SUPERVISORS COMMANDERS -> the supervisors' field's rules on stdout (sup 0261).
+rules.in's @SUP_<MACHINE>@ become that machine's supervisor key from the supervisors file; a line
+whose machine has no key yet is left out. Then an id/<name> line for every registered name (each
+sup.<machine>, each commander) naming only sup.desktop, the one registrar, so a name's own keys
+can't add or retire its keys (protected names, as 0195). Both installs use it, so the desktop's
+and server3's rules are the same file."""
+import re
+import sys
+
+tmpl, sups, cmds = sys.argv[1:4]
+keys = {}
+for l in open(sups):
+    w = l.split()
+    if len(w) >= 2 and not l.startswith("#") and re.fullmatch(r"[a-z0-9]+", w[0]) and re.fullmatch(r"[0-9a-f]{64}", w[1]):
+        keys.setdefault(w[0].upper(), w[1])
+if "DESKTOP" not in keys:
+    sys.exit("render-rules: the supervisors file has no desktop key (run install-desktop first)")
+out = []
+for l in open(tmpl):
+    names = re.findall(r"@SUP_([A-Z0-9]+)@", l)
+    if all(n in keys for n in names):
+        out.append(re.sub(r"@SUP_([A-Z0-9]+)@", lambda m: keys[m.group(1)], l))
+names = [f"sup.{m.lower()}" for m in keys] + [l.split()[0] for l in open(cmds) if l.split() and not l.startswith("#")]
+out += [f"id/{n} {keys['DESKTOP']}\n" for n in dict.fromkeys(names)]
+sys.stdout.write("".join(out))
