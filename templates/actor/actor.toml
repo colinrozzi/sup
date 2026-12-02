@@ -1,0 +1,14 @@
+# The manifest a supervisor starts (colinrozzi/sup, docs/actor-release.md). Its raw URL
+# at a release tag is the MANIFEST-URL a start takes:
+#   https://raw.githubusercontent.com/OWNER/REPO/vX.Y.Z/actor.toml
+# To release: set version and package to the new version in a PR, merge, then tag vX.Y.Z.
+# The release workflow refuses a tag this file doesn't name.
+name = "NAME"
+version = "0.1.0"
+package = "https://github.com/OWNER/REPO/releases/download/v0.1.0/NAME.wasm"
+static_package = true
+
+# The actor's grants: a supervisor starts it with exactly these handlers, so a change
+# here is a change in what it may do, and goes through review like code.
+[[handler]]
+type = "runtime"

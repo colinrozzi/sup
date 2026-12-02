@@ -1,0 +1,149 @@
+name: release
+
+# Build this actor's wasm and release it for the supervisors (colinrozzi/sup,
+# docs/actor-release.md; copied from sup's templates/actor).
+#
+# - A pull request, or a push to main: build and check only, with a read-only token.
+# - A pushed tag vX.Y.Z, pushed by colinrozzi: build, check, then publish release vX.Y.Z
+#   with NAME.wasm and SHA256SUMS. The manifest's raw URL at that tag is what a
+#   supervisor's start takes:
+#     https://raw.githubusercontent.com/OWNER/REPO/vX.Y.Z/actor.toml
+on:
+  pull_request:
+  push:
+    branches: [main]
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+env:
+  SOURCE: actor.wisp     # the actor's Granite source
+  MANIFEST: actor.toml   # the manifest a supervisor starts
+  # The Granite compiler and the theater-repl the spawn check runs: colinrozzi/wisp at
+  # this release. Keep it at the theater-repl version the supervisors run, so the wasm's
+  # interface metadata is a version their Theater reads.
+  WISP_TAG: v0.1.49
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    outputs:
+      name: ${{ steps.manifest.outputs.name }}
+    steps:
+      - uses: actions/checkout@v4
+
+      # The package must be this repo's release asset for the manifest's own version,
+      # so the manifest at tag vX.Y.Z names exactly the wasm this run releases.
+      - name: Check the manifest
+        id: manifest
+        run: |
+          python3 - <<'PY'
+          import os, re, sys, tomllib
+          path = os.environ["MANIFEST"]
+          m = tomllib.load(open(path, "rb"))
+          name, version = m.get("name", ""), m.get("version", "")
+          want = f"https://github.com/{os.environ['GITHUB_REPOSITORY']}/releases/download/v{version}/{name}.wasm"
+          errs = []
+          if not re.fullmatch(r"[a-z0-9][a-z0-9-]*", name):
+              errs.append(f"name {name!r}: lowercase letters, digits and -")
+          if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+              errs.append(f"version {version!r}: X.Y.Z")
+          if m.get("package") != want:
+              errs.append(f"package must be {want}")
+          if m.get("static_package") is not True:
+              errs.append("static_package must be true: a release asset never changes")
+          tag = os.environ["GITHUB_REF_NAME"]
+          if os.environ["GITHUB_REF_TYPE"] == "tag" and tag != f"v{version}":
+              errs.append(f"tag {tag}, but the manifest says version {version}: set version and package to the tag's version, merge, then tag")
+          for e in errs:
+              print(f"::error file={path}::{e}")
+          if errs:
+              sys.exit(1)
+          with open(os.environ["GITHUB_OUTPUT"], "a") as out:
+              out.write(f"name={name}\n")
+          PY
+
+      - name: Cache the Granite compiler
+        id: granite
+        uses: actions/cache@v4
+        with:
+          path: ~/.granite
+          key: granite-${{ env.WISP_TAG }}-${{ runner.os }}
+
+      - name: Build the Granite compiler
+        if: steps.granite.outputs.cache-hit != 'true'
+        run: cargo install --locked --git https://github.com/colinrozzi/wisp --tag "$WISP_TAG" --root ~/.granite granite
+
+      - name: Compile
+        env:
+          NAME: ${{ steps.manifest.outputs.name }}
+        run: |
+          mkdir -p dist
+          ~/.granite/bin/granite compile "$SOURCE" "dist/$NAME"
+          test -s "dist/$NAME.wasm"
+          (cd dist && sha256sum "$NAME.wasm" > SHA256SUMS)
+          cat dist/SHA256SUMS
+
+      # Start the wasm the way a supervisor will: theater-repl at WISP_TAG spawns it from a
+      # manifest URL whose package is a URL. Only the package is pointed at a local server;
+      # the handlers are the manifest's own.
+      - name: Spawn check
+        env:
+          NAME: ${{ steps.manifest.outputs.name }}
+        run: |
+          set -euo pipefail
+          t="$RUNNER_TEMP/spawn"; mkdir -p "$t/root" "$t/keys" "$t/www"
+          curl -fsSL -o "$t/theater-repl" "https://github.com/colinrozzi/wisp/releases/download/$WISP_TAG/theater-repl-linux-x86_64"
+          chmod +x "$t/theater-repl"
+          cp "dist/$NAME.wasm" "$t/www/"
+          sed "s|^package = .*|package = \"http://127.0.0.1:8841/$NAME.wasm\"|" "$MANIFEST" > "$t/www/actor.toml"
+          printf '[filesystem]\nroot = "%s"\n[keys]\ndir = "%s"\n' "$t/root" "$t/keys" > "$t/daemon.toml"
+          trap 'kill $(jobs -p) 2>/dev/null || true' EXIT   # the server and the daemon end with the step
+          python3 -m http.server 8841 --bind 127.0.0.1 --directory "$t/www" >"$t/http.log" 2>&1 &
+          "$t/theater-repl" -p 7841 serve --config "$t/daemon.toml" >"$t/daemon.log" 2>&1 &
+          for i in $(seq 30); do "$t/theater-repl" -p 7841 list >/dev/null 2>&1 && break; sleep 1; done
+          s=$("$t/theater-repl" -p 7841 new ci | tail -1)
+          out=$("$t/theater-repl" -p 7841 eval "$s" '(spawn-actor "http://127.0.0.1:8841/actor.toml")')
+          echo "$out"
+          case "$out" in
+            "(ok "*) echo "spawned";;
+            *) echo "::error::theater-repl $WISP_TAG could not start $NAME.wasm from its manifest"; cat "$t/daemon.log"; exit 1;;
+          esac
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: release
+          path: dist/
+          if-no-files-found: error
+
+  # Its own job, so the write token never runs the build. Only a tag colinrozzi pushed.
+  release:
+    needs: build
+    if: github.event_name == 'push' && github.ref_type == 'tag' && github.actor == 'colinrozzi'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: release
+          path: dist
+
+      # A release is never replaced: with immutable releases on, a published one can't
+      # be, and a supervisor may already run it. gh uploads the assets before publishing.
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NAME: ${{ needs.build.outputs.name }}
+        run: |
+          set -euo pipefail
+          tag="$GITHUB_REF_NAME"
+          if gh release view "$tag" -R "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "::error::release $tag exists; make a new version"
+            exit 1
+          fi
+          url="https://raw.githubusercontent.com/$GITHUB_REPOSITORY/$tag/$MANIFEST"
+          notes="$(printf 'MANIFEST-URL: %s\n\nsha256: %s\n' "$url" "$(cut -d' ' -f1 dist/SHA256SUMS)")"
+          gh release create "$tag" -R "$GITHUB_REPOSITORY" --verify-tag --title "$tag" --notes "$notes" "dist/$NAME.wasm" dist/SHA256SUMS
+          printf '### %s %s\n\nMANIFEST-URL: `%s`\n' "$NAME" "$tag" "$url" >> "$GITHUB_STEP_SUMMARY"
