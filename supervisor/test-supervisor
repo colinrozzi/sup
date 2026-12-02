@@ -80,6 +80,7 @@ mk v6 '\n[[handler]]\ntype = "process"\n'
 mk v7 '\nhandler2 = { kind = "x", path = "/" }\n'
 mk v8 '\n\tpath = "/"\n'
 mk v9 '\n[[handler]]\ntype = "runtime"\n'
+mk v10 '\n[[handler]]\ntype = "http-client"\n'
 
 export DP NP K SS R TR PREFIX
 python3 -I - <<'PY'
@@ -183,6 +184,7 @@ bad = {
   "a grant of a parent of the daemon's root": (admit("colin", "sup.start", f"from colin\nactor wide\nmanifest {P}tick/v4/tick.toml\n"), "outside " + os.environ["R"] + "/actors/"),
   "a process handler": (admit("colin", "sup.start", f"from colin\nactor proc\nmanifest {P}tick/v6/tick.toml\n"), "asks for a 'process' handler"),
   "a runtime handler (spawn, stop, kill, shutdown)": (admit("colin", "sup.start", f"from colin\nactor rt\nmanifest {P}tick/v9/tick.toml\n"), "asks for a 'runtime' handler"),
+  "an http-client handler (loopback services), by default": (admit("colin", "sup.start", f"from colin\nactor web\nmanifest {P}tick/v10/tick.toml\n"), "asks for a 'http-client' handler"),
   "a grant in an inline table": (admit("colin", "sup.start", f"from colin\nactor inline\nmanifest {P}tick/v7/tick.toml\n"), "in a form this supervisor doesn't read"),
   "a grant on a tab-indented line": (admit("colin", "sup.start", f"from colin\nactor tabbed\nmanifest {P}tick/v8/tick.toml\n"), "in a form this supervisor doesn't read"),
   "a grant of the field's store": (admit("colin", "sup.start", f"from colin\nactor store\nmanifest {P}tick/v5/tick.toml\n"), "outside " + os.environ["R"] + "/actors/"),
