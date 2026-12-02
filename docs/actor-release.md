@@ -52,6 +52,9 @@ Found on 2026-12-02 by hale, on a throwaway theater-repl v0.1.49 daemon, ticket 
 - **`spawn-actor` takes a manifest URL whose package is also a URL,** and it follows the
   302 redirect that GitHub's release downloads answer with. A relative manifest path
   didn't resolve; a URL is what supervisors use anyway.
+- **The template actor spawns with only `self`,** and with no handlers at all. A
+  supervisor refuses `runtime` and `process` (sup #8), so ask only for what the actor
+  uses.
 - **Only typed exports carry interface metadata.** Theater requires it at spawn
   (`__pack_types`). Like `actor.wisp`, use `(export "…" (fn …))` with types. Hand-written
   low-level exports, as in wisp's `examples/actors/hello-actor.wisp`, fail with

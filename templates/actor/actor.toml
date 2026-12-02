@@ -9,6 +9,8 @@ package = "https://github.com/OWNER/REPO/releases/download/v0.1.0/NAME.wasm"
 static_package = true
 
 # The actor's grants: a supervisor starts it with exactly these handlers, so a change
-# here is a change in what it may do, and goes through review like code.
+# here is a change in what it may do, and goes through review like code. A supervisor
+# refuses handlers outside its allowlist (sup #8): never runtime, which can stop or kill
+# every actor in the daemon, nor process. `self` is the actor's own log and state.
 [[handler]]
-type = "runtime"
+type = "self"
