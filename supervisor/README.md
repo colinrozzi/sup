@@ -32,7 +32,8 @@ entries each pass: hash, parent, type, size; Theater keeps no payloads), then `a
 - **Kept:** the fetched manifest is kept under `sup-state/m/` and spawned from that copy, and its
   sha256 is in `sup.started`, so the field says exactly what ran.
 - **Its handlers:** only the types in the config's `handlers` (without that line: `self timer
-  filesystem http-client message-server random`). Never `runtime`, which in Theater can spawn,
+  filesystem message-server random`; not `http-client`, which could reach loopback services such
+  as live and the node). Never `runtime`, which in Theater can spawn,
   stop and kill any actor and shut the runtime down, and never `process`, which runs programs as
   the daemon's user.
 - **Read closed:** a manifest that says `path` or `type` anywhere other than its own
@@ -42,6 +43,12 @@ entries each pass: hash, parent, type, size; Theater keeps no payloads), then `a
   root), so actors get `ROOT/actors/`. A manifest granting any other path (the root itself, the
   field's `field/` store and ids, `sup/`, a parent of the root) is refused: actors share this
   daemon with the field's node.
+
+## Messages
+
+The supervisor takes no command by message: its `on-message` ignores every message (a Wisp actor's
+start report included), since any actor in the daemon can message any other. Commands come only
+from the field, signed.
 
 ## Files
 

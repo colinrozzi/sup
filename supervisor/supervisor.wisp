@@ -119,8 +119,10 @@
       "")))
   ; the handler types a manifest may ask for: the config's `handlers`, else these. Never runtime
   ; (Theater's: spawn, stop and kill any actor, shut the runtime down) or process (run programs
-  ; as this daemon's user), and not lifecycle (watch or fate-share with other actors) by default.
-  (define DEFAULT-HANDLERS (list "self" "timer" "filesystem" "http-client" "message-server" "random"))
+  ; as this daemon's user), and by default not lifecycle (watch or fate-share with other actors)
+  ; or http-client (it could reach live, private and the node on loopback: lux; a config line
+  ; adds it back, once there is a host check for it).
+  (define DEFAULT-HANDLERS (list "self" "timer" "filesystem" "message-server" "random"))
   (define allowed-handlers (lambda () (let (h (row "handlers")) (if (= (length h) 0) DEFAULT-HANDLERS h))))
   ; "" if every handler type is allowed, else why not (lux)
   (define handlers-why (lambda (text)
