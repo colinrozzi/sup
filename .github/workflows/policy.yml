@@ -1,0 +1,39 @@
+name: policy
+
+# The workflow rules for this public repo (docs/repo-rules.md): no workflow, here or in
+# templates/, may run on pull_request_target, and each one declares its token's
+# permissions at the top. A guard against mistakes; the rules themselves are in the doc.
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  workflows:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      # yq (mikefarah's, on GitHub's Ubuntu images) lists each workflow's triggers, so a
+      # mention in a comment or a message doesn't count: `on` as a word, a list or a map.
+      - name: No pull_request_target, permissions declared
+        run: |
+          fail=0
+          triggers='.on | ((select(tag == "!!map") | keys | .[]), (select(tag == "!!seq") | .[]), select(tag == "!!str"))'
+          for f in $(git ls-files '*.yml' '*.yaml' | grep '\.github/workflows/'); do
+            if ! out=$(yq "$triggers" "$f"); then
+              echo "::error file=$f::yq can't read this workflow"
+              fail=1
+            elif echo "$out" | grep -qx pull_request_target; then
+              echo "::error file=$f::pull_request_target runs a fork's PR with this repo's token and secrets; use pull_request"
+              fail=1
+            fi
+            if [ "$(yq 'has("permissions")' "$f")" != "true" ]; then
+              echo "::error file=$f::declare the token's permissions at the top (permissions: contents: read, or what the job needs)"
+              fail=1
+            fi
+          done
+          exit $fail
