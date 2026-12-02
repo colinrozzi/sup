@@ -1,2 +1,3 @@
 # one line per machine: <machine> <its supervisor's public key>. A machine's install makes the
 # key (sup.<machine>, in that daemon's own key store) and prints the line to add here.
+desktop 8679541bbaa64a0aede057c1193b9598566224eeed7772edec8e203700bbff96

@@ -37,7 +37,19 @@ start = "serve-node.wisp"
 [[service]]
 name = "peer"
 start = "serve-peer.wisp"
+# the supervisor (0262) fetches manifests from GitHub, and Theater fetches their releases' wasm
+[http]
+allowed_hosts = ["raw.githubusercontent.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]
 TOML
+# the supervisor (beck, 0262), once ../supervisor exists: its code, its config, its service
+SUPV=$H/../supervisor
+if [ -f "$SUPV/supervisor.wisp" ]; then
+  mkdir -p "$ROOT/sup"
+  cp "$SUPV/supervisor.wisp" "$ROOT/sup/"; cp "$SUPV/serve-supervisor.wisp" "$ROOT/"
+  { echo "machine desktop"; echo "commanders $(awk '!/^#/ && NF {print $1}' "$CMDS" | sort -u | tr '\n' ' ')"
+    echo "manifests https://raw.githubusercontent.com/colinrozzi/"; echo "root $ROOT"; } > "$ROOT/sup/config"
+  printf '[[service]]\nname = "supervisor"\nstart = "serve-supervisor.wisp"\n' >> "$ROOT/../daemon.toml"
+fi
 if [ -n "$UNIT" ]; then
   mkdir -p "$HOME/.config/systemd/user"
   cat > "$HOME/.config/systemd/user/$UNIT.service" <<SVC

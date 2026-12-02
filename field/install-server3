@@ -43,11 +43,40 @@ start = "serve-node.wisp"
 [[service]]
 name = "gate"
 start = "serve-gate.wisp"
+# the supervisor (0262) fetches manifests from GitHub, and Theater fetches their releases' wasm
+[http]
+allowed_hosts = ["raw.githubusercontent.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]
 TOML
+# the supervisor (beck, 0262), once ../supervisor exists
+SUPV=$H/../supervisor
+if [ -f "$SUPV/supervisor.wisp" ]; then
+  mkdir -p "$st/root/sup"
+  cp "$SUPV/supervisor.wisp" "$st/root/sup/"; cp "$SUPV/serve-supervisor.wisp" "$st/root/"
+  { echo "machine server3"; echo "commanders $(awk '!/^#/ && NF {print $1}' "$CMDS" | sort -u | tr '\n' ' ')"
+    echo "manifests https://raw.githubusercontent.com/colinrozzi/"; echo "root $BASE/root"; } > "$st/root/sup/config"
+  printf '[[service]]\nname = "supervisor"\nstart = "serve-supervisor.wisp"\n' >> "$st/daemon.toml"
+fi
+# only root and theater reach the control port (it takes eval with no login), as field-local-ports
+# fences today's daemon's :7777 (lux): its own table, loaded before the daemon starts
+cat > "$st/sup-field-local.service" <<SVC
+[Unit]
+Description=Only root and theater reach the supervisors' field's control port :$PORT (sup 0261)
+DefaultDependencies=no
+Before=network-pre.target sup-field.service
+Wants=network-pre.target
+[Service]
+Type=oneshot
+RemainAfterExit=yes
+ExecStart=/usr/sbin/nft -f /etc/sup-field-local.nft
+ExecStop=/usr/sbin/nft delete table inet sup-field-local
+[Install]
+WantedBy=multi-user.target
+SVC
 cat > "$st/sup-field.service" <<SVC
 [Unit]
 Description=the supervisors' field on server3 (sup 0261): its node and its gate on :7444
-After=network-online.target
+After=network-online.target sup-field-local.service
+Requires=sup-field-local.service
 [Service]
 User=theater
 Group=theater
@@ -64,11 +93,18 @@ tar -C "$st" -cf - . | $SSH "set -e
   install -o root -g root -m 644 \$t/root/experiment/field/*.wisp $BASE/root/experiment/field/
   install -o root -g root -m 644 \$t/root/serve-node.wisp \$t/root/serve-gate.wisp $BASE/root/
   install -o root -g root -m 644 \$t/daemon.toml $BASE/daemon.toml
-  install -o theater -g theater -m 644 \$t/root/field/node \$t/root/field/gate-keys \$t/root/field/rules $BASE/root/field/
+  # the trust files are root's, read-only to theater and so to every actor in this daemon (lux)
+  install -o root -g root -m 644 \$t/root/field/node \$t/root/field/gate-keys \$t/root/field/rules $BASE/root/field/
+  if [ -d \$t/root/sup ]; then install -d -o root -g root -m 755 $BASE/root/sup; install -o root -g root -m 644 \$t/root/sup/* $BASE/root/sup/; install -o root -g root -m 644 \$t/root/serve-supervisor.wisp $BASE/root/; fi
+  tu=\$(id -u theater)
+  printf 'table inet sup-field-local\\ndelete table inet sup-field-local\\ntable inet sup-field-local {\\n\\tchain output {\\n\\t\\ttype filter hook output priority filter; policy accept;\\n\\t\\toifname \"lo\" tcp dport $PORT meta skuid { 0, %s } accept\\n\\t\\toifname \"lo\" tcp dport $PORT reject with tcp reset\\n\\t}\\n}\\n' \$tu > /etc/sup-field-local.nft
+  nft -c -f /etc/sup-field-local.nft
+  install -o root -g root -m 644 \$t/sup-field-local.service /etc/systemd/system/sup-field-local.service
   install -o root -g root -m 644 \$t/sup-field.service /etc/systemd/system/sup-field.service
   rm -rf \$t
   ufw allow 7444/tcp comment sup-field-gate >/dev/null
-  systemctl daemon-reload; systemctl enable sup-field.service >/dev/null 2>&1; systemctl restart sup-field.service
+  systemctl daemon-reload; systemctl enable sup-field-local.service sup-field.service >/dev/null 2>&1
+  systemctl restart sup-field-local.service; systemctl restart sup-field.service
   for i in \$(seq 1 40); do ss -ltn | grep -q ':7444 ' && break; sleep 0.5; done
   s=\$(runuser -u theater -- $TR -p $PORT new install)
   pub=\$(runuser -u theater -- $TR -p $PORT eval \$s '(match (key-public \"sup.server3\") ((ok p) p) ((err e) (match (key-new \"sup.server3\") ((ok p) p) ((err x) \"\"))))' | tr -d '\"')
