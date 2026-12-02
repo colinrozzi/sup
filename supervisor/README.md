@@ -44,6 +44,14 @@ entries each pass: hash, parent, type, size; Theater keeps no payloads), then `a
   field's `field/` store and ids, `sup/`, a parent of the root) is refused: actors share this
   daemon with the field's node.
 
+## When the supervisor restarts
+
+Its actors outlive its session (a code change restarts only the supervisor service): the new one
+finds them running in its record and watches them again, with no new run. An actor that ended
+while it was down (a whole-daemon restart ends them all) runs again from the manifest copy it
+kept, with no new fetch: the old run closes with `actor.exited` ("it stopped when the supervisor
+restarted"), and the new run's `actor.started` says "resumed" and hangs on it.
+
 ## Messages
 
 The supervisor takes no command by message: its `on-message` ignores every message (a Wisp actor's

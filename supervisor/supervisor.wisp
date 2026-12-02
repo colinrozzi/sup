@@ -32,7 +32,8 @@
 ; (spawn-actor needs an absolute path; root is this daemon's fs root). The config and this code
 ; are root's on server3 (sup/), read-only to the daemon. State, under sup-state/ (its own):
 ; cursor, handled (written before it acts), actors ("name id last-event last-hash url sha"),
-; known ("name url": a restart with no URL uses the last one), log.
+; known ("name url": a restart with no URL uses the last one), log. When the supervisor starts
+; again, the actors in its record that ended with it run again from their kept manifests.
 (module supervisor
   (provide sup-start sup-tick sup-pass sup-event sup-check sup-paths url-ok?)
   (require list "std/list.wisp")
@@ -325,6 +326,23 @@
         (if (= (length w) 0) "not ours"
           (if (string=? (list-get e 1) "terminated") (ended w "terminated: it stopped without a stop command" "actor.exited")
             (ended w (string-append "lifecycle " (clip (list-get e 1) 200)) "actor.crashed")))))))
+  ; after the supervisor restarted: close the old run with actor.exited, then run the actor again
+  ; from the manifest copy it kept (no new fetch: what runs is what was started), its
+  ; actor.started hung on that actor.exited, so the actor's life stays one line (ilse, 0261)
+  (define resume (lambda (w)
+    (let (w2 (flush-events w))
+      (let (x (life "actor.exited" (list-get w2 0) (list-get w2 1) (undash (list-get w2 2)) "it stopped when the supervisor restarted"))
+        (let (copy (string-append (vector-ref PATHS 2) "/m/" (list-get w2 0) "-" (substring (list-get w2 5) 0 16) ".toml"))
+          (begin
+            (drop (list-get w2 0))
+            (match (spawn-actor (string-append (one "root") "/" copy))
+              ((err e) (begin (life "actor.crashed" (list-get w2 0) "" (if (string=? x "") (undash (list-get w2 2)) x) "it couldn't be started again after the supervisor restarted") "lost"))
+              ((ok id)
+                (begin
+                  (monitor id) (chain-watch id)
+                  (let (s (life "actor.started" (list-get w2 0) id (if (string=? x "") (undash (list-get w2 2)) x)
+                                (string-append "resumed after the supervisor restarted\nmanifest " (list-get w2 4) "\nsha256 " (list-get w2 5))))
+                    (begin (put (list (list-get w2 0) id (dash s) "-" (list-get w2 4) (list-get w2 5))) "resumed")))))))))))
   (define sup-pass (lambda ()
     (begin (fs-mkdir (vector-ref PATHS 2))
            (let (r (scan (read-or (state "cursor") "") PAGES (list))) (begin (map flush-events (records)) r)))))
@@ -339,9 +357,10 @@
             (string-append "the key " (NAME) " (" (clip k 16) "…) isn't one of " (NAME) "'s in field/ids")
             (begin
               (fs-mkdir (vector-ref PATHS 2)) (fs-mkdir "actors")
-              ; an actor in its record that isn't running ended while it was down
+              ; an actor in its record that is still running is watched again; one that isn't
+              ; (its actors are this session's children, so they end with it) runs again
               (map (lambda (w) (if (= (running? (list-get w 1)) 1) (begin (monitor (list-get w 1)) (chain-watch (list-get w 1)) 0)
-                                 (ended w "it isn't running: it ended while the supervisor was down" "actor.exited")))
+                                 (resume w)))
                    (records))
               (set-interval "pass" 5000)
               "started")))))))
