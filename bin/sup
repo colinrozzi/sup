@@ -1,0 +1,250 @@
+#!/usr/bin/env python3
+"""sup — command the supervisors from a shell (doc/supervisors; experiment 0263).
+
+    sup [--as NAME] start NAME MANIFEST-URL [MACHINE]   spawn an actor from its manifest
+    sup [--as NAME] restart NAME [MANIFEST-URL] [MACHINE]
+                                                     stop it and start it again; a new URL is a
+                                                     deploy, an old one a rollback
+    sup [--as NAME] stop NAME [MACHINE]
+    sup [--as NAME] status NAME [MACHINE]
+    sup log NAME [MACHINE]                           the actor's life: actors/MACHINE/NAME, oldest first
+
+MACHINE is desktop unless given. A command is a sup.<verb> event in sup/MACHINE, body
+'from NAME / actor NAME [/ manifest URL]', signed with id.<--as> and admitted to the
+local node; sup then waits up to SUP_WAIT seconds (60) for the supervisor's reply, the
+event in sup/MACHINE whose parent is the command, and prints it. A command to server3
+goes there through the peer and the gate, and its reply comes back the same way.
+
+There is no signing service in this field (ilse, 0261): sup signs itself, with the key
+id.<--as> held by the shared theater-repl daemon (:7777, SUP_SIGNER), through a session
+of its own there named sup-sign. --as defaults to SUP_AS; it names one of the field's
+registered ids (colin, tova, remy) whose key that daemon holds.
+
+    SUP_NODE    the new field's node on this machine (127.0.0.1:7820)
+    SUP_SIGNER  the theater-repl port that holds the id.* keys (7777)
+    SUP_AS      the name to sign as, when --as is not given
+    SUP_WAIT    seconds to wait for a reply (60; 0: don't wait)
+"""
+import hashlib
+import os
+import re
+import socket
+import subprocess
+import sys
+import time
+
+NODE = os.environ.get("SUP_NODE", "127.0.0.1:7820")
+SIGNER = os.environ.get("SUP_SIGNER", "7777")
+WAIT = int(os.environ.get("SUP_WAIT", "60"))
+NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")        # an actor's name (beck's spec, e7abd6f5)
+ID = re.compile(r"^[a-z0-9][a-z0-9._-]{0,63}$")      # an id's name
+MACHINE = re.compile(r"^[a-z][a-z0-9-]{0,31}$")
+URL = re.compile(r"^https://\S+$")
+
+
+def die(msg):
+    sys.exit(f"sup: {msg}")
+
+
+# ── the node ───────────────────────────────────────────────────────────────
+def ask(req):
+    """One request to the node -> (ok?, reply text)."""
+    host, port = NODE.rsplit(":", 1)
+    try:
+        s = socket.create_connection((host, int(port)), timeout=20)
+    except OSError as e:
+        die(f"no node at {NODE} ({e.strerror or e})")
+    with s:
+        s.sendall(req)
+        b = b""
+        while True:
+            head, nl, rest = b.partition(b"\n")
+            if nl:
+                w = head.split()
+                if len(w) == 2 and w[1].isdigit() and len(rest) >= int(w[1]):
+                    return w[0] == b"ok", rest[: int(w[1])].decode("utf-8", "replace")
+            g = s.recv(65536)
+            if not g:
+                die(f"the node at {NODE} closed the connection")
+            b += g
+
+
+def head():
+    ok, r = ask(b"head\n")
+    return r.strip() if ok and r.strip() else "-"
+
+
+def follow(after, scope, kind="-"):
+    """One page -> (cursor, more, [(id, scope, kind)])."""
+    ok, r = ask(f"follow {after} {scope} {kind}\n".encode())
+    if not ok:
+        die(f"follow: {r}")
+    lines = r.split("\n")
+    cur, more = (lines[0].split() + ["-", "0"])[:2]
+    es = [tuple(l.split(" ", 2)) for l in lines[1:] if l.count(" ") >= 2]
+    return cur, more == "1", es
+
+
+def get(eid):
+    """An event -> dict(author, kind, time, parents, body), or None."""
+    ok, f = ask(f"get {eid}\n".encode())
+    if not ok:
+        return None
+    text = f.split("\n", 1)[1] if f.startswith("sig ") else f
+    meta, _, body = text.partition("\nbody ")
+    ev = {"parents": [], "body": body.split("\n", 1)[1] if "\n" in body else ""}
+    for l in meta.split("\n"):
+        k, _, v = l.partition(" ")
+        if k == "parent":
+            ev["parents"].append(v)
+        elif k in ("author", "kind", "time", "scope"):
+            ev[k] = v
+    return ev
+
+
+def headers(body):
+    """The 'key value' lines of a body, up to its first empty line, and the text after."""
+    hs, _, text = body.partition("\n\n")
+    return dict(l.split(" ", 1) for l in hs.split("\n") if " " in l), text.strip()
+
+
+# ── signing, in the daemon that holds the keys ─────────────────────────────
+def repl(*args, stdin=None):
+    r = subprocess.run(["theater-repl", "-p", SIGNER, *args], input=stdin, capture_output=True, text=True)
+    if r.returncode != 0:
+        die(f"theater-repl -p {SIGNER} {args[0]}: {(r.stderr or r.stdout).strip()}")
+    return r.stdout.strip()
+
+
+def signer_session():
+    for l in repl("list").split("\n")[1:]:
+        w = l.split()
+        if len(w) >= 2 and w[1] == "sup-sign":
+            return w[0]
+    return repl("new", "sup-sign").split()[0]
+
+
+def unwrap(out, what):
+    """A key or signature as eval prints it, quoted or bare -> the hex; anything else is why not."""
+    m = re.fullmatch(r'"?([0-9a-f]{64}|[0-9a-f]{128})"?', out)
+    if not m:
+        die(f"{what}: {out}")
+    return m.group(1)
+
+
+def admit(me, scope, kind, body):
+    s = signer_session()
+    key = f"id.{me}"
+    author = unwrap(repl("eval", s, f'(match (key-public "{key}") ((ok k) k) ((err e) (string-append "no key: " e)))'),
+                    f"no key {key} in the daemon on :{SIGNER}")
+    b = body.encode()
+    text = (f"field 1\nauthor {author}\nscope {scope}\nkind {kind}\n"
+            f"time {int(time.time() * 1000)}\nbody {len(b)}\n").encode() + b
+    eid = hashlib.sha256(text).hexdigest()
+    sig = unwrap(repl("eval", s, f'(match (sign "{key}" "{eid}") ((ok v) v) ((err e) (string-append "sign: " e)))'),
+                 f"signing as {key}")
+    ok, r = ask(f"admit {sig} {len(text)}\n".encode() + text)
+    if not ok:
+        die(f"the node refused the command: {r.strip()}")
+    return r.strip()
+
+
+# ── the answer ─────────────────────────────────────────────────────────────
+def say(kind, body):
+    """A reply's one line: 'started heartbeat 3f2a… (manifest …)', 'refused: why'."""
+    hs, text = headers(body)
+    verb = kind.split(".", 1)[-1]
+    if verb == "refused":
+        return f"refused: {text or hs.get('why', '')}"
+    rest = " ".join(f"{k} {v}" for k, v in hs.items() if k not in ("from", "actor"))
+    return " ".join(x for x in (verb, hs.get("actor", ""), rest, text) if x)
+
+
+def await_reply(scope, after, cmd):
+    deadline = time.time() + WAIT
+    while time.time() < deadline:
+        cur, more, es = follow(after, scope, "sup.")
+        for eid, _, kind in es:
+            ev = get(eid)
+            if ev and cmd in ev["parents"]:
+                return kind, ev
+        if cur != "-":
+            after = cur
+        if not more:
+            time.sleep(1)
+    return None
+
+
+def command(me, verb, actor, url, machine):
+    scope = f"sup/{machine}"
+    body = f"from {me}\nactor {actor}\n" + (f"manifest {url}\n" if url else "")
+    after = head()
+    cmd = admit(me, scope, f"sup.{verb}", body)
+    print(f"sent sup.{verb} {actor} to {machine}: {cmd}")
+    if WAIT <= 0:
+        return 0
+    got = await_reply(scope, after, cmd)
+    if not got:
+        print(f"no reply in {WAIT} s (is the supervisor on {machine} running? sup log {actor} {machine})")
+        return 1
+    kind, ev = got
+    print(say(kind, ev["body"]))
+    return 1 if kind == "sup.refused" else 0
+
+
+def log(actor, machine):
+    after, n = "-", 0
+    while True:
+        cur, more, es = follow(after, f"actors/{machine}/{actor}")
+        for eid, _, kind in es:
+            ev = get(eid)
+            if not ev:
+                continue
+            t = time.strftime("%m-%d %H:%M:%S", time.localtime(int(ev.get("time", "0")) / 1000))
+            print(f"{t} {kind} [{eid[:8]}] {say(kind, ev['body'])}")
+            n += 1
+        if not more or cur == "-":
+            break
+        after = cur
+    if n == 0:
+        print(f"nothing in actors/{machine}/{actor} yet")
+    return 0
+
+
+def main(argv):
+    me = os.environ.get("SUP_AS", "")
+    if argv[:1] == ["--as"]:
+        if len(argv) < 2:
+            die("--as NAME")
+        me, argv = argv[1], argv[2:]
+    if not argv or argv[0] in ("-h", "--help", "help"):
+        print(__doc__.strip())
+        return 0
+    verb, args = argv[0], argv[1:]
+    if verb not in ("start", "stop", "restart", "status", "log") or not args:
+        die("start|restart|stop|status|log NAME ... (sup --help)")
+    actor = args[0]
+    if not NAME.match(actor):
+        die("an actor's name is a lower-case letter, then letters, digits or '-', at most 32")
+    rest = args[1:]
+    url = ""
+    if verb in ("start", "restart") and rest and URL.match(rest[0]):
+        url, rest = rest[0], rest[1:]
+    if verb == "start" and not url:
+        die("start NAME MANIFEST-URL [MACHINE], the URL https://")
+    if len(rest) > 1:
+        die(f"too many words: {' '.join(rest)}")
+    machine = rest[0] if rest else "desktop"
+    if not MACHINE.match(machine):
+        die("bad machine name")
+    if verb == "log":
+        return log(actor, machine)
+    if not me:
+        die("whose command? --as NAME (or SUP_AS): a registered id whose key the daemon holds")
+    if not ID.match(me):
+        die("bad name for --as")
+    return command(me, verb, actor, url, machine)
+
+
+if __name__ == "__main__":
+    sys.exit(main(sys.argv[1:]))
