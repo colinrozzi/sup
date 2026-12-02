@@ -89,6 +89,9 @@ SVC
 tar -C "$st" -cf - . | $SSH "set -e
   install -d -o root -g root -m 755 $BASE $BASE/root $BASE/root/experiment $BASE/root/experiment/field
   install -d -o theater -g theater -m 755 $BASE/root/field; install -d -o theater -g theater -m 700 $BASE/keys
+  # what the supervisor writes (0262): its state (manifest copies, running actors) and its actors' roots;
+  # the root itself, sup/ and the config stay root's (beck, 12-02: without these no spawn worked)
+  install -d -o theater -g theater -m 755 $BASE/root/sup-state $BASE/root/actors
   # what each part runs, hashed before and after: only what changed restarts, and the whole daemon
   # only when its config or units did, since that ends every actor the supervisor runs there
   h() { case \$1 in
