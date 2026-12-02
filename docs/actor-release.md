@@ -41,6 +41,9 @@ token, and releases only on a `v*` tag pushed by `colinrozzi`.
   metadata that Theater can't read fails here, not on a machine.
 - **The release:** a separate job with the write token publishes `NAME.wasm` and
   `SHA256SUMS`. It never builds anything, and never replaces an existing release.
+- **The actions it uses** (checkout, cache, upload-artifact, download-artifact) are
+  pinned to commit SHAs, with the version in a comment. A moved tag can't run new code
+  with the publish job's write token. Update a pin by its SHA, in a reviewed PR.
 
 ## Facts this rests on
 
