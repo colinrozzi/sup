@@ -1,0 +1,7 @@
+# the first ids the desktop's install registers (signed by sup.desktop, the one registrar):
+# <name> <public key> [label]. Their keys are the ones they already sign with today, so the same
+# signer works in both fields. Supervisors (sup.<machine>) come from the supervisors file.
+colin 20404deff1492b4c8c67c837f84c3d77f7d53409b7c9e66bc83da098f8f434f0 desktop
+colin 574c3511fa2a40c6fd859723ba1caeb1668e414ef7718cb1577400aff8155f2d server3
+tova 1908c021edbb19d46c8474cac5cd50731a097a822628c26345491b70ec514082 agent
+remy 974ef29aed8f33206edd9831c1819b909680b9538f2552392caa045dd655b3ef agent
