@@ -5,6 +5,6 @@
 (require gate "experiment/field/gate.wisp")
 (event-buffer 64)
 (define on-connection (lambda (cid) (gate-connection cid)))
-(define on-data (lambda (e) (gate-data "server3" "127.0.0.1:7820" e)))
+(define on-data (lambda (e) (gate-data "sup.server3" "127.0.0.1:7820" e)))   ; the key its nonces are signed with: this daemon has only sup.server3
 (define on-close (lambda (e) (gate-closed e)))
 (gate-serve "0.0.0.0:7444")
