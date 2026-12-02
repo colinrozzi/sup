@@ -127,6 +127,12 @@ def life(): return events("actors/desktop/tick")
 def replies(): return events("sup/desktop")
 def reply_to(cmd): return [x for x in replies() if x[3] == [cmd]]
 def status_of(aid): return ev(os.environ["K"], f'(match (actor-status "{aid}") ((ok s) s) ((err e) "gone"))')
+def kill(aid):
+    """kill it, and wait until it no longer runs (a kill takes a moment)"""
+    ev(os.environ["K"], f'(kill-actor "{aid}")')
+    for _ in range(50):
+        if status_of(aid) != "Running": return
+        time.sleep(0.2)
 
 print("start:", ev(os.environ["SS"], "(sup-start)"))
 c1 = admit("colin", "sup.start", f"from colin\nactor tick\nmanifest {P}tick/v1/tick.toml\n")
@@ -145,6 +151,8 @@ check("its chain entries come as actor.events, each parented on the one before",
       [(x[1], x[0][:8], [p[:8] for p in x[3]]) for x in chain])
 c2 = admit("colin", "sup.status", "from colin\nactor tick\n"); pass_()
 s = reply_to(c2)
+pass_()
+check("its own sup.status reply isn't taken for a command (no refusal under it)", s and not reply_to(s[0][0]), reply_to(s[0][0]) if s else None)
 check("sup.status: running, its chain head, its manifest", len(s) == 1 and "state Running" in s[0][5] and "head " in s[0][5] and "tick/v1/" in s[0][5], s)
 c3 = admit("colin", "sup.stop", "from colin\nactor tick\n"); pass_()
 check("sup.stop: sup.stopped under the command, and the actor stops", [x[1] for x in reply_to(c3)] == ["sup.stopped"] and status_of(aid) != "Running", reply_to(c3))
@@ -208,7 +216,16 @@ def new_sup(name):
     subprocess.run([os.environ["TR"], "-p", os.environ["DP"], "eval", sid, "-"], input='(require supervisor "sup/supervisor.wisp")\n(event-buffer 64)\n(define on-actor-event (lambda (e) (sup-event e)))\n(define on-message (lambda (e) "ignored"))\n', capture_output=True, text=True)
     os.environ["SS"] = sid
     return ev(sid, "(sup-start)")
-def stop_sup(): subprocess.run([os.environ["TR"], "-p", os.environ["DP"], "stop", os.environ["SS"]], capture_output=True); time.sleep(1)
+def stop_sup():
+    """stop the supervisor's session, and wait until it is gone (a stop takes a moment, and an old
+    supervisor still running would rightly answer for its actors itself)"""
+    sid = os.environ["SS"]
+    subprocess.run([os.environ["TR"], "-p", os.environ["DP"], "stop", sid], capture_output=True)
+    for _ in range(50):
+        out = subprocess.run([os.environ["TR"], "-p", os.environ["DP"], "list"], capture_output=True, text=True).stdout
+        if not any(l.split()[:1] == [sid] for l in out.splitlines()): break
+        time.sleep(0.2)
+    time.sleep(0.5)
 cr = admit("colin", "sup.start", f"from colin\nactor tick\nmanifest {P}tick/v1/tick.toml\n"); pass_()
 before = [x for x in reply_to(cr) if x[1] == "sup.started"]
 old = before[0][4] if before else ""
@@ -220,7 +237,7 @@ check("the new supervisor watches it again: no new run, the same id", len(life()
 cq = admit("colin", "sup.status", "from colin\nactor tick\n"); pass_()
 check("and answers for it", [x[1] for x in reply_to(cq)] == ["sup.status"] and "state Running" in reply_to(cq)[0][5], reply_to(cq))
 stop_sup()
-ev(os.environ["K"], f'(kill-actor "{old}")'); time.sleep(1)
+kill(old)
 print("start once more, its actor gone:", new_sup("sup3"))
 runs = [x for x in life() if x[1] in ("actor.exited", "actor.started")]
 ex2, st2 = (runs[-2], runs[-1]) if len(runs) >= 2 else (None, None)
@@ -241,8 +258,9 @@ def edited(also_record):
     c = admit("colin", "sup.start", f"from colin\nactor tick\nmanifest {P}tick/v1/tick.toml\n"); pass_()
     rid = next((x[4] for x in reply_to(c) if x[1] == "sup.started"), "")
     stop_sup()
-    ev(os.environ["K"], f'(kill-actor "{rid}")'); time.sleep(1)
-    copy = glob.glob(f"{R_}/sup-state/m/tick-*.toml")[0]
+    kill(rid)
+    rec_sha = open(f"{R_}/sup-state/actors").read().split()[5]   # the copy its record names
+    copy = f"{R_}/sup-state/m/tick-{rec_sha[:16]}.toml"
     text = open(copy).read() + '\n[[handler]]\ntype = "process"\n'
     open(copy, "w").write(text)
     if also_record:
@@ -257,10 +275,25 @@ def edited(also_record):
 rid, ref = edited(False)
 check("a kept copy edited alone is refused on resume (its sha256 changed), and not run",
       ref is not None and "sha256 changed" in ref[5] and ref[2] == SUP and not [x for x in life() if x[1] == "actor.started" and x[3] and ref and x[3] == ref[3]], ref)
-for g in glob.glob(f"{R_}/sup-state/m/tick-*.toml"): os.remove(g)
 rid, ref = edited(True)
 check("a kept copy and its recorded sha256 edited together still fail the handler check, and nothing runs",
       ref is not None and "asks for a 'process' handler" in ref[5], ref)
+# state it can't write (server3, 12-02: a root-owned root): a copy it can't keep is refused with the
+# real reason; a state dir it can't write keeps it from starting, rather than answering again each pass
+m = f"{R_}/sup-state/m"; os.chmod(m, 0o555)
+cm = admit("colin", "sup.start", f"from colin\nactor keep\nmanifest {P}tick/v1/tick.toml\n"); pass_()
+check("a manifest copy it can't write refuses the start, saying why",
+      [x[1] for x in reply_to(cm)] == ["sup.refused"] and "couldn't keep the manifest copy" in reply_to(cm)[0][5], reply_to(cm))
+os.chmod(m, 0o755)
+stop_sup()
+st_dir = f"{R_}/sup-state"; os.chmod(st_dir, 0o555)
+n1 = len(replies())
+r = new_sup("sup7")
+check("with its state dir unwritable it doesn't start, and says why", "isn't writable" in r and "won't start" in r, r)
+cz = admit("colin", "sup.status", "from colin\nactor tick\n")
+time.sleep(6)
+check("and so answers nothing, not the same command again and again", len([x for x in replies() if x[0] != cz]) == n1, len(replies()) - n1)
+os.chmod(st_dir, 0o755)
 print("test-supervisor: " + ("ok" if not fails else f"{len(fails)} failed"))
 sys.exit(1 if fails else 0)
 PY
