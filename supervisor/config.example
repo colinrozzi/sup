@@ -1,0 +1,8 @@
+# sup/config (field/install-desktop and install-server3 write it): one item a line
+machine desktop
+# who may command this supervisor (their keys from the node's field/ids)
+commanders colin tova remy
+# a manifest URL must start with one of these, then REPO/REF/PATH, REF a 40-hex commit or a tag vN
+manifests https://raw.githubusercontent.com/colinrozzi/
+# this daemon's fs root, absolute (spawn-actor needs absolute paths); actors' files go under ROOT/actors/
+root /home/colin/work/sup-field/root

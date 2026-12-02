@@ -1,0 +1,192 @@
+#!/usr/bin/env bash
+# test-supervisor: the supervisor (experiment 0262) end to end on a throwaway daemon: its own
+# node, supervisor.wisp, test keys for a commander, a stranger and the supervisor, and a tiny
+# Wisp actor (it ticks every second) whose manifests are served by a local web server under
+# the test's manifest prefix, at tags v1 and v2 and on a branch. Commands are admitted signed
+# into sup/desktop and each pass is run by hand. It checks one actor's life as a chain in
+# actors/desktop/tick, a deploy (restart at v2), a kill nobody asked for, the refusals, and
+# that a lost state answers nothing twice.
+set -u
+H=$(cd "$(dirname "$0")" && pwd); TR=${THEATER_REPL:-theater-repl}
+read DP NP WP < <(python3 -c '
+import socket
+ps = []
+while len(ps) < 3:
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close()
+    if p not in ps and p not in (7777, 7790, 7791, 7800, 7810, 7820): ps.append(p)
+print(*ps)')
+T=$(mktemp -d); R=$T/root; W=$T/web
+mkdir -p $R/experiment/field $R/sup $R/field $R/actors/tick/tick $T/keys
+cp $HOME/work/experiment/field/*.wisp $R/experiment/field/
+sed -i "s/(define FIELD \"127\.0\.0\.1:7800\")/(define FIELD \"127.0.0.1:$NP\")/" $R/experiment/field/client.wisp
+cp $H/supervisor.wisp $R/sup/
+printf '(define on-tick (lambda (name) "tick"))\n(set-interval "t" 1000)\n' > $R/actors/tick/tick/tick.wisp
+PREFIX="http://127.0.0.1:$WP/colinrozzi/"
+printf 'machine desktop\ncommanders colin\nmanifests %s\nroot %s\n' "$PREFIX" "$R" > $R/sup/config
+printf t > $R/field/node
+printf '[filesystem]\nroot = "%s"\n[keys]\ndir = "%s"\n[http]\nallowed_hosts = ["127.0.0.1"]\n' "$R" "$T/keys" > $T/c.toml
+$TR -p $DP --config $T/c.toml serve > $T/d.log 2>&1 &
+mkdir -p $W; (cd $W && exec python3 -m http.server $WP --bind 127.0.0.1 > $T/web.log 2>&1) &
+WEB=$!
+trap '$TR -p $DP down >/dev/null 2>&1; kill $WEB 2>/dev/null; rm -rf "$T"' EXIT
+for i in $(seq 1 40); do ss -ltn | grep -q ":$DP " && ss -ltn | grep -q ":$WP " && break; sleep 0.3; done
+run() { local s=$($TR -p $DP new $1); $TR -p $DP eval $s - >/dev/null; echo $s; }
+run node >/dev/null <<E
+(require server "experiment/field/server.wisp")
+(event-buffer 64)
+(define on-connection (lambda (cid) (field-connection cid)))
+(define on-data (lambda (e) (field-data "t" e)))
+(define on-close (lambda (e) (field-closed e)))
+(field-serve "t" "127.0.0.1:$NP")
+E
+for i in $(seq 1 40); do ss -ltn | grep -q ":$NP " && break; sleep 0.3; done
+K=$($TR -p $DP new k)
+for k in colin mallory sup.desktop; do
+  pub=$($TR -p $DP eval $K "(match (key-new \"$k\") ((ok p) p) ((err e) e))" | tr -d '"')
+  mkdir -p $R/field/ids/$k; echo "$pub test" > $R/field/ids/$k/keys
+done
+SS=$(run sup <<'E'
+(require supervisor "sup/supervisor.wisp")
+(event-buffer 64)
+(define on-actor-event (lambda (e) (sup-event e)))
+(define on-message (lambda (e) "ignored"))
+E
+)
+SA=$($TR -p $DP list | awk -v s=$SS '$1==s{print $4}')
+# the tick actor's manifests: a Wisp actor reports its start to someone; here, the supervisor
+# the actor's own fs root is $R/actors/tick (Theater keeps a child's grant inside its spawner's);
+# v3 grants the daemon's root, v4 a parent of it, v5 the field's store: each must be refused
+for ref in v1 v2 main v3 v4 v5; do
+  case $ref in v3) G=$R ;; v4) G=$T ;; v5) G=$R/field ;; *) G=$R/actors/tick ;; esac
+  mkdir -p $W/colinrozzi/tick/$ref
+  cat > $W/colinrozzi/tick/$ref/tick.toml <<E
+# tick at $ref
+name = "tick"
+version = "0.1.0"
+package = "built-in"
+initial_state = "start tick/tick.wisp\\nreport $SA 0123456789abcdef"
+
+[[handler]]
+type = "timer"
+
+[[handler]]
+type = "filesystem"
+path = "$G"
+E
+done
+export DP NP K SS R TR PREFIX
+python3 -I - <<'PY'
+import hashlib, os, socket, subprocess, sys, time
+fails = []
+def check(what, cond, info=""):
+    print(("ok   " if cond else "FAIL ") + what + (f"  ({info})" if info and not cond else ""))
+    if not cond: fails.append(what)
+def ev(sid, form): return subprocess.run([os.environ["TR"], "-p", os.environ["DP"], "eval", sid, form], capture_output=True, text=True).stdout.strip()
+def pub(k): return ev(os.environ["K"], f'(match (key-public "{k}") ((ok v) v) ((err e) e))').strip('"')
+def ask(req):
+    with socket.create_connection(("127.0.0.1", int(os.environ["NP"])), timeout=20) as s:
+        s.sendall(req); b = b""
+        while True:
+            head, _, rest = b.partition(b"\n")
+            if _ and len(rest) >= int(head.split()[1]): return head.split()[0].decode(), rest[:int(head.split()[1])].decode()
+            g = s.recv(65536)
+            if not g: return "eof", b.decode()
+            b += g
+def admit(key, kind, body):
+    text = (f"field 1\nauthor {pub(key)}\nscope sup/desktop\nkind {kind}\ntime {int(time.time() * 1000)}\nbody {len(body.encode())}\n{body}")
+    eid = hashlib.sha256(text.encode()).hexdigest()
+    sig = ev(os.environ["K"], f'(match (sign "{key}" "{eid}") ((ok v) v) ((err e) e))').strip('"')
+    w, r = ask(f"admit {sig} {len(text.encode())}\n".encode() + text.encode())
+    assert w == "ok", (w, r)
+    return eid
+def get(eid):
+    w, t = ask(f"get {eid}\n".encode()); return t if w == "ok" else ""
+def field(e, word): return [l[len(word) + 1:] for l in e.split("\n") if l.startswith(word + " ")]
+def events(scope):
+    """[(id, kind, author, parents, header id, body)] in order"""
+    w, t = ask(f"scope {scope} - -\n".encode())
+    out = []
+    for l in t.split("\n")[1:]:
+        p = l.split()
+        if len(p) < 4: continue
+        e = get(p[1]); body = e.split("\n\n", 1)[-1] if "\n\n" in e else ""
+        out.append((p[1], p[3], (field(e, "author") or [""])[0], field(e, "parent"), next(iter(field(e, "id")), ""), body))
+    return out
+def pass_(): return ev(os.environ["SS"], "(sup-pass)")
+SUP = pub("sup.desktop")
+P = os.environ["PREFIX"]
+def life(): return events("actors/desktop/tick")
+def replies(): return events("sup/desktop")
+def reply_to(cmd): return [x for x in replies() if x[3] == [cmd]]
+def status_of(aid): return ev(os.environ["K"], f'(match (actor-status "{aid}") ((ok s) s) ((err e) "gone"))')
+
+print("start:", ev(os.environ["SS"], "(sup-start)"))
+c1 = admit("colin", "sup.start", f"from colin\nactor tick\nmanifest {P}tick/v1/tick.toml\n")
+print("pass:", pass_())
+r1 = reply_to(c1)
+check("sup.start: sup.started, by the supervisor's key, parented on the command, with an id and the manifest's sha256",
+      len(r1) == 1 and r1[0][1] == "sup.started" and r1[0][2] == SUP and len(r1[0][4]) == 36 and "sha256 " in r1[0][5], r1)
+aid = r1[0][4] if r1 else ""
+st = [x for x in life() if x[1] == "actor.started"]
+check("actor.started opens the actor's chain, parented on sup.started", len(st) == 1 and r1 and st[0][3] == [r1[0][0]] and st[0][2] == SUP, st)
+check("the actor runs", status_of(aid) == "Running", status_of(aid))
+time.sleep(3); pass_()
+chain = [x for x in life() if x[1] in ("actor.started", "actor.events")]
+check("its chain entries come as actor.events, each parented on the one before",
+      len(chain) >= 2 and all(b[3] == [a[0]] and b[2] == SUP for a, b in zip(chain, chain[1:])) and all("wasm" in b[5] for b in chain[1:]),
+      [(x[1], x[0][:8], [p[:8] for p in x[3]]) for x in chain])
+c2 = admit("colin", "sup.status", "from colin\nactor tick\n"); pass_()
+s = reply_to(c2)
+check("sup.status: running, its chain head, its manifest", len(s) == 1 and "state Running" in s[0][5] and "head " in s[0][5] and "tick/v1/" in s[0][5], s)
+c3 = admit("colin", "sup.stop", "from colin\nactor tick\n"); pass_()
+check("sup.stop: sup.stopped under the command, and the actor stops", [x[1] for x in reply_to(c3)] == ["sup.stopped"] and status_of(aid) != "Running", reply_to(c3))
+stopped = [x for x in life() if x[1] == "actor.stopped"]
+before = [x for x in life() if x[1] in ("actor.started", "actor.events")]
+check("actor.stopped closes the chain, parented on its last event", len(stopped) == 1 and stopped[0][3] == [before[-1][0]], (stopped, before[-1:]))
+time.sleep(1); pass_()
+check("a stop it made itself isn't reported as an exit", not [x for x in life() if x[1] == "actor.exited"])
+
+c4 = admit("colin", "sup.restart", "from colin\nactor tick\n"); pass_()
+r4 = reply_to(c4)
+check("sup.restart with no URL starts it again from the last manifest, with a new id",
+      [x[1] for x in r4] == ["sup.started"] and r4[0][4] != aid and "tick/v1/" in r4[0][5], r4)
+aid2 = r4[0][4] if r4 else ""
+c5 = admit("colin", "sup.restart", f"from colin\nactor tick\nmanifest {P}tick/v2/tick.toml\n"); pass_()
+r5 = reply_to(c5)
+check("sup.restart at v2 (a deploy) stops the running one and starts v2",
+      [x[1] for x in r5] == ["sup.stopped", "sup.started"] and "tick/v2/" in r5[1][5] and status_of(aid2) != "Running", r5)
+aid3 = r5[1][4] if len(r5) == 2 else ""
+sha1 = next((l for l in r4[0][5].split("\n") if l.startswith("sha256 ")), "") if r4 else ""
+sha2 = next((l for l in r5[1][5].split("\n") if l.startswith("sha256 ")), "") if len(r5) == 2 else ""
+check("the two manifests' sha256s differ in the replies", sha1 and sha2 and sha1 != sha2, (sha1, sha2))
+time.sleep(2); pass_()
+ev(os.environ["K"], f'(kill-actor "{aid3}")'); time.sleep(2); pass_()
+ex = [x for x in life() if x[1] == "actor.exited"]
+check("a kill nobody asked for comes back as actor.exited", len(ex) == 1 and ex[0][4] == aid3 and ex[0][2] == SUP, ex)
+
+bad = {
+  "a stranger's key": (admit("mallory", "sup.start", f"from mallory\nactor tick\nmanifest {P}tick/v1/tick.toml\n"), "isn't a key of anyone who may command"),
+  "a branch, not a tag or commit": (admit("colin", "sup.start", f"from colin\nactor tick\nmanifest {P}tick/main/tick.toml\n"), "isn't a 40-hex commit or a tag"),
+  "a URL outside the prefixes": (admit("colin", "sup.start", "from colin\nactor tick\nmanifest https://raw.githubusercontent.com/evil/tick/v1/tick.toml\n"), "isn't under this supervisor's prefixes"),
+  "a path with ..": (admit("colin", "sup.start", f"from colin\nactor tick\nmanifest {P}tick/v1/../v1/tick.toml\n"), "must be PREFIX/REPO/REF/PATH"),
+  "a bad actor name": (admit("colin", "sup.start", f"from colin\nactor ../x\nmanifest {P}tick/v1/tick.toml\n"), "isn't an actor name"),
+  "a start with no manifest": (admit("colin", "sup.start", "from colin\nactor tick\n"), "a start names a manifest URL"),
+  "a stop when it isn't running": (admit("colin", "sup.stop", "from colin\nactor tick\n"), "isn't running"),
+  "a grant of the daemon's root (a tag, under the prefix)": (admit("colin", "sup.start", f"from colin\nactor near\nmanifest {P}tick/v3/tick.toml\n"), "outside " + os.environ["R"] + "/actors/"),
+  "a grant of a parent of the daemon's root": (admit("colin", "sup.start", f"from colin\nactor wide\nmanifest {P}tick/v4/tick.toml\n"), "outside " + os.environ["R"] + "/actors/"),
+  "a grant of the field's store": (admit("colin", "sup.start", f"from colin\nactor store\nmanifest {P}tick/v5/tick.toml\n"), "outside " + os.environ["R"] + "/actors/"),
+}
+pass_()
+for what, (cid, why) in bad.items():
+    r = reply_to(cid)
+    check(f"refused, by the supervisor's key, with why: {what}", len(r) == 1 and r[0][1] == "sup.refused" and r[0][2] == SUP and why in r[0][5], r)
+check("nothing was started by a refused command", not [x for x in life() if x[1] == "actor.started" and x[3] and x[3][0] in [c for c, _ in bad.values()]])
+n = len(replies()) + len(life())
+pass_()
+check("a second pass answers nothing again", len(replies()) + len(life()) == n)
+os.remove(os.path.join(os.environ["R"], "sup-state/handled")); os.remove(os.path.join(os.environ["R"], "sup-state/cursor"))
+print("pass with its state lost:", pass_())
+check("with its handled list and cursor lost, its own replies in the field keep it from answering twice", len(replies()) + len(life()) == n, len(replies()) + len(life()) - n)
+print("test-supervisor: " + ("ok" if not fails else f"{len(fails)} failed"))
+sys.exit(1 if fails else 0)
+PY
