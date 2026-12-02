@@ -24,7 +24,11 @@
 ; <root>/actors/, and a manifest with a filesystem grant anywhere else (the root itself, its
 ; field/ store and ids, sup/, a parent of the root) is refused (lux, 0262).
 ;
-; Config (lines):  machine NAME | commanders NAME... | manifests PREFIX... | root /ABS/FS/ROOT
+; A manifest may ask only for the handler types in the config's `handlers` (never process or
+; runtime: an actor running programs would make the fence meaningless), and if it says
+; "path" or "type" anywhere the line reader doesn't read, it's refused (fail closed; lux).
+;
+; Config (lines):  machine NAME | commanders NAME... | manifests PREFIX... | handlers TYPE... | root /ABS/FS/ROOT
 ; (spawn-actor needs an absolute path; root is this daemon's fs root). The config and this code
 ; are root's on server3 (sup/), read-only to the daemon. State, under sup-state/ (its own):
 ; cursor, handled (written before it acts), actors ("name id last-event last-hash url sha"),
@@ -101,16 +105,37 @@
   (define quoted (lambda (l)
     (let (i (string-index l "\""))
       (if (< i 0) "" (let (j (string-index l "\"" (+ i 1))) (if (< j 0) "" (substring l (+ i 1) j)))))))
-  (define grant-paths (lambda (text)
-    (map quoted (filter (lambda (l) (let (w (words l)) (and (< 0 (length w)) (or (string=? (list-get w 0) "path") (starts-with (list-get w 0) "path=")))))
+  ; the quoted values of the lines `KEY = "..."` (KEY first on its line, after spaces)
+  (define values-of (lambda (text key)
+    (map quoted (filter (lambda (l) (let (w (words l)) (and (< 0 (length w)) (or (string=? (list-get w 0) key) (starts-with (list-get w 0) (string-append key "="))))))
                         (split text "\n")))))
+  (define grant-paths (lambda (text) (values-of text "path")))
+  (define count-from (lambda (s pat i n) (let (j (string-index s pat i)) (if (< j 0) n (count-from s pat (+ j 1) (+ n 1))))))
+  ; fail closed (lux): every "path" and every "type" in the text must be one the line reader
+  ; read, so a tab-indented line, an inline table or a quoted key can't carry an unchecked grant
+  (define form-why (lambda (text)
+    (if (or (not (= (count-from text "path" 0 0) (length (grant-paths text)))) (not (= (count-from text "type" 0 0) (length (values-of text "type")))))
+      "the manifest says 'path' or 'type' in a form this supervisor doesn't read (write each as its own KEY = \"...\" line, with no other use of those words)"
+      "")))
+  ; the handler types a manifest may ask for: the config's `handlers`, else these. Never runtime
+  ; (Theater's: spawn, stop and kill any actor, shut the runtime down) or process (run programs
+  ; as this daemon's user), and not lifecycle (watch or fate-share with other actors) by default.
+  (define DEFAULT-HANDLERS (list "self" "timer" "filesystem" "http-client" "message-server" "random"))
+  (define allowed-handlers (lambda () (let (h (row "handlers")) (if (= (length h) 0) DEFAULT-HANDLERS h))))
+  ; "" if every handler type is allowed, else why not (lux)
+  (define handlers-why (lambda (text)
+    (let (bad (filter (lambda (t) (not (member t (allowed-handlers) string=?))) (values-of text "type")))
+      (if (= (length bad) 0) ""
+        (string-append "the manifest asks for a '" (clip (list-get bad 0) 40) "' handler; this supervisor allows only " (joined (allowed-handlers) ", "))))))
   (define slashed (lambda (p) (if (ends-with p "/") p (string-append p "/"))))
   (define actors-dir (lambda () (string-append (one "root") "/actors/")))
   ; inside <root>/actors/ and below it, with no .. to climb out
   (define inside-actors? (lambda (p)
     (and (starts-with (slashed p) (actors-dir)) (< (string-len (actors-dir)) (string-len (slashed p))) (< (string-index p "..") 0))))
-  ; "" if every filesystem grant of the manifest is inside <root>/actors/, else why not
+  ; "" if the manifest's form, handler types and filesystem grants are all allowed, else why not
   (define grants-why (lambda (text)
+    (let (f (form-why text)) (if (not (string=? f "")) f (let (h (handlers-why text)) (if (not (string=? h "")) h (paths-why text)))))))
+  (define paths-why (lambda (text)
     (let (bad (filter (lambda (p) (not (inside-actors? p))) (grant-paths text)))
       (if (= (length bad) 0) ""
         (string-append "the manifest grants " (clip (list-get bad 0) 200) ", outside " (actors-dir)
