@@ -88,7 +88,10 @@ SVC
 # the code and config are root's (theater can't change what runs); the store and keys are theater's
 tar -C "$st" -cf - . | $SSH "set -e
   install -d -o root -g root -m 755 $BASE $BASE/root $BASE/root/experiment $BASE/root/experiment/field
-  install -d -o theater -g theater -m 755 $BASE/root/field; install -d -o theater -g theater -m 700 $BASE/keys
+  # field/ is root:theater 1775, as today's field's (lux): the node creates its own files (group write),
+  # and the sticky bit stops theater renaming or deleting root's rules, gate-keys and node files
+  install -d -o root -g theater -m 1775 $BASE/root/field; chown root:theater $BASE/root/field; chmod 1775 $BASE/root/field
+  install -d -o theater -g theater -m 700 $BASE/keys
   # what the supervisor writes (0262): its state (manifest copies, running actors) and its actors' roots;
   # the root itself, sup/ and the config stay root's (beck, 12-02: without these no spawn worked)
   install -d -o theater -g theater -m 755 $BASE/root/sup-state $BASE/root/actors
