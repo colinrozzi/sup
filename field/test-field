@@ -28,6 +28,14 @@ out=$("$H/install-desktop" 2>&1) || { echo "$out"; fail "the second install"; }
 echo "$out" | grep -q "registered cmdr" && echo "$out" | grep -q "registered sup.server3" || fail "the second install didn't register cmdr and sup.server3: $out"
 grep -q "^actors/server3/ $S3$" "$T/root/field/rules" || fail "no actors/server3/ rule once server3 has a key"
 out=$("$H/install-desktop" 2>&1); echo "$out" | grep -q "registered" && fail "a third install registered again: $out"
+# a rerun restarts only what changed (sup PR: ending the supervisor's actors on every reinstall)
+ids() { "$TR" -p "$P" services 2>/dev/null | awk 'NR > 1 {print $1, $4}' | sort | tr '\n' ' '; }
+before=$(ids); out=$("$H/install-desktop" 2>&1)
+[ "$(ids)" = "$before" ] && ! echo "$out" | grep -q "restart" || fail "a rerun with nothing changed restarted something: $before -> $(ids): $out"
+cp -r "$H/.." "$T/repo"; echo "; touched" >> "$T/repo/field/desktop/serve-peer.wisp"   # the whole repo, so the copy's daemon.toml is the same
+before=$(ids); out=$("$T/repo/field/install-desktop" 2>&1)
+echo "$out" | grep -q "restarted peer" && ! echo "$out" | grep -qE "restarted (node|supervisor)|whole daemon" || fail "a changed peer didn't restart only the peer: $out"
+[ "$(echo "$before" | grep -o 'node [0-9a-f]*')" = "$(ids | grep -o 'node [0-9a-f]*')" ] || fail "the node restarted when only the peer changed"
 python3 -I - "$TR" "$P" "$K" "$N" <<'PY' || fail "the rules don't admit as 0261 says"
 import hashlib, socket, subprocess, sys, time
 tr, port, sess, node = sys.argv[1:]

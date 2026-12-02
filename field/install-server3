@@ -89,6 +89,15 @@ SVC
 tar -C "$st" -cf - . | $SSH "set -e
   install -d -o root -g root -m 755 $BASE $BASE/root $BASE/root/experiment $BASE/root/experiment/field
   install -d -o theater -g theater -m 755 $BASE/root/field; install -d -o theater -g theater -m 700 $BASE/keys
+  # what each part runs, hashed before and after: only what changed restarts, and the whole daemon
+  # only when its config or units did, since that ends every actor the supervisor runs there
+  h() { case \$1 in
+    daemon) cat $BASE/daemon.toml /etc/systemd/system/sup-field.service /etc/systemd/system/sup-field-local.service ;;
+    node) cat $BASE/root/serve-node.wisp $BASE/root/experiment/field/*.wisp ;;
+    gate) cat $BASE/root/serve-gate.wisp $BASE/root/experiment/field/*.wisp ;;
+    supervisor) cat $BASE/root/serve-supervisor.wisp $BASE/root/sup/* $BASE/root/experiment/field/*.wisp ;;
+    esac 2>/dev/null | sha256sum; }
+  b_daemon=\$(h daemon); b_node=\$(h node); b_gate=\$(h gate); b_supervisor=\$(h supervisor)
   t=\$(mktemp -d); tar -x -C \$t
   install -o root -g root -m 644 \$t/root/experiment/field/*.wisp $BASE/root/experiment/field/
   install -o root -g root -m 644 \$t/root/serve-node.wisp \$t/root/serve-gate.wisp $BASE/root/
@@ -104,7 +113,15 @@ tar -C "$st" -cf - . | $SSH "set -e
   rm -rf \$t
   ufw allow 7444/tcp comment sup-field-gate >/dev/null
   systemctl daemon-reload; systemctl enable sup-field-local.service sup-field.service >/dev/null 2>&1
-  systemctl restart sup-field-local.service; systemctl restart sup-field.service
+  if ! systemctl is-active -q sup-field.service || [ \"\$(h daemon)\" != \"\$b_daemon\" ]; then
+    systemctl restart sup-field-local.service; systemctl restart sup-field.service
+    echo 'sup-field: the whole daemon (re)started: any actors the supervisor ran have ended (start them again with sup)'
+  else
+    for x in node gate supervisor; do
+      eval b=\\\$b_\$x; [ \"\$(h \$x)\" = \"\$b\" ] && continue
+      runuser -u theater -- $TR -p $PORT stop \$x >/dev/null 2>&1; runuser -u theater -- $TR -p $PORT start \$x >/dev/null && echo \"sup-field: restarted \$x\"
+    done
+  fi
   for i in \$(seq 1 40); do ss -ltn | grep -q ':7444 ' && break; sleep 0.5; done
   s=\$(runuser -u theater -- $TR -p $PORT new install)
   pub=\$(runuser -u theater -- $TR -p $PORT eval \$s '(match (key-public \"sup.server3\") ((ok p) p) ((err e) (match (key-new \"sup.server3\") ((ok p) p) ((err x) \"\"))))' | tr -d '\"')
