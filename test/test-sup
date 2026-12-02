@@ -1,0 +1,136 @@
+#!/usr/bin/env bash
+# test-sup: bin/sup against a throwaway daemon (experiment 0263). Its own node (field/server.wisp
+# from experiment) and key store, so nothing reaches the live field or signs with a real key; a
+# stand-in supervisor (this script's python) answers each sup.* command the way beck's spec says:
+# signed by sup.desktop, in sup/desktop, parented on the command. Checks: each verb's event (kind,
+# scope, body, signer), the reply printed, a refusal's exit code, no reply in time, log's order,
+# and the refusals sup makes itself before signing anything.
+set -u
+SUP=$(cd "$(dirname "$0")/.." && pwd)/bin/sup; TR=${THEATER_REPL:-theater-repl}
+FIELD=${FIELD_CODE:-$HOME/work/experiment/field}
+read DP NP < <(python3 -c '
+import socket
+ps = []
+while len(ps) < 2:
+    s = socket.socket(); s.bind(("127.0.0.1", 0)); p = s.getsockname()[1]; s.close()
+    if p not in ps and p not in (7777, 7790, 7791, 7800, 7810, 7820): ps.append(p)
+print(*ps)')
+T=$(mktemp -d); R=$T/root
+mkdir -p $R/experiment/field $R/field $T/keys
+cp $FIELD/*.wisp $R/experiment/field/
+printf t > $R/field/node
+printf '[filesystem]\nroot = "%s"\n[keys]\ndir = "%s"\n' "$R" "$T/keys" > $T/c.toml
+$TR -p $DP --config $T/c.toml serve > $T/d.log 2>&1 &
+trap '$TR -p $DP down >/dev/null 2>&1; rm -rf "$T"' EXIT
+for i in $(seq 1 40); do ss -ltn | grep -q ":$DP " && break; sleep 0.3; done
+s=$($TR -p $DP new node)
+$TR -p $DP eval $s - >/dev/null <<W
+(require server "experiment/field/server.wisp")
+(define on-connection (lambda (cid) (field-connection cid)))
+(define on-data (lambda (e) (field-data "t" e)))
+(define on-close (lambda (e) (field-closed e)))
+(field-serve "t" "127.0.0.1:$NP")
+W
+for i in $(seq 1 40); do ss -ltn | grep -q ":$NP " && break; sleep 0.3; done
+K=$($TR -p $DP new keys)
+for k in id.tester sup.desktop; do $TR -p $DP eval $K "(key-new \"$k\")" >/dev/null; done
+export SUP SUP_NODE=127.0.0.1:$NP SUP_SIGNER=$DP SUP_AS=tester DP K TR
+python3 -I - <<'PY'
+import hashlib, os, socket, subprocess, sys, threading, time
+fails = []
+def check(what, cond, info=""):
+    print(("ok   " if cond else "FAIL ") + what + (f"  ({info})" if info and not cond else ""))
+    if not cond: fails.append(what)
+def ev(form):
+    return subprocess.run([os.environ["TR"], "-p", os.environ["DP"], "eval", os.environ["K"], form],
+                          capture_output=True, text=True).stdout.strip().strip('"')
+def ask(req):
+    h, p = os.environ["SUP_NODE"].split(":")
+    with socket.create_connection((h, int(p)), timeout=20) as s:
+        s.sendall(req); b = b""
+        while True:
+            head, nl, rest = b.partition(b"\n")
+            if nl and len(rest) >= int(head.split()[1]): return head.split()[0].decode(), rest[:int(head.split()[1])].decode()
+            b += s.recv(65536)
+def get(eid):
+    w, f = ask(f"get {eid}\n".encode()); return f if w == "ok" else ""
+def field(f, k): return [l[len(k) + 1:] for l in f.split("\n") if l.startswith(k + " ")]
+SUPKEY = ev('(match (key-public "sup.desktop") ((ok k) k) ((err e) e))')
+TESTKEY = ev('(match (key-public "id.tester") ((ok k) k) ((err e) e))')
+def admit(scope, kind, body, parents=()):
+    b = body.encode()
+    text = (f"field 1\nauthor {SUPKEY}\nscope {scope}\nkind {kind}\ntime {int(time.time()*1000)}\n"
+            + "".join(f"parent {p}\n" for p in sorted(parents)) + f"body {len(b)}\n").encode() + b
+    eid = hashlib.sha256(text).hexdigest()
+    sig = ev(f'(match (sign "sup.desktop" "{eid}") ((ok v) v) ((err e) e))')
+    w, r = ask(f"admit {sig} {len(text)}\n".encode() + text); assert w == "ok", r
+    return eid
+# the stand-in supervisor: answers every sup.* command once, unless told to stay quiet
+seen, quiet, stop, cmds = set(), {"ghost"}, threading.Event(), {}
+def supervisor():
+    after = "-"
+    while not stop.is_set():
+        w, r = ask(f"follow {after} sup/desktop sup.\n".encode())
+        ls = r.split("\n"); after = ls[0].split()[0] if ls[0].split()[0] != "-" else after
+        for l in ls[1:]:
+            if l.count(" ") < 2: continue
+            eid, _, kind = l.split(" ", 2)
+            f = get(eid)
+            if eid in seen or field(f, "author") == [SUPKEY]: continue
+            seen.add(eid); cmds[eid] = f
+            body = f.split("\n", 1)[1].split("\nbody ", 1)[1].split("\n", 1)[1]
+            hs = dict(x.split(" ", 1) for x in body.split("\n") if " " in x)
+            a = hs.get("actor", "")
+            if a in quiet: continue
+            if a == "nope":
+                admit("sup/desktop", "sup.refused", f"from sup.desktop\nactor {a}\n\nnot in the manifests' hosts\n", [eid]); continue
+            verb = kind.split(".", 1)[1]
+            reply = {"start": "started", "restart": "started", "stop": "stopped", "status": "status"}[verb]
+            extra = f"id 3f2a9c\nmanifest {hs['manifest']}\n" if "manifest" in hs else "state Running\n"
+            r = admit("sup/desktop", f"sup.{reply}", f"from sup.desktop\nactor {a}\n{extra}", [eid])
+            if verb in ("start", "restart"):
+                admit(f"actors/desktop/{a}", "actor.started", f"from sup.desktop\nactor {a}\nid 3f2a9c\n", [r])
+        time.sleep(0.3)
+threading.Thread(target=supervisor, daemon=True).start()
+def sup(*args, env=None):
+    e = dict(os.environ, SUP_WAIT="15"); e.update(env or {})
+    r = subprocess.run([os.environ["SUP"], *args], capture_output=True, text=True, env=e)
+    return r.returncode, (r.stdout + r.stderr).strip()
+def last_cmd(): return cmds[max(cmds, key=lambda i: int(field(cmds[i], "time")[0]))]
+URL = "https://github.com/colinrozzi/heartbeat/releases/download/v0.1.0/manifest.toml"
+code, out = sup("start", "heartbeat", URL)
+check("start: prints the supervisor's reply, exit 0", code == 0 and "started heartbeat id 3f2a9c manifest " + URL in out, out)
+c = last_cmd()
+check("start: sup.start in sup/desktop, signed by id.tester", field(c, "kind") == ["sup.start"] and field(c, "scope") == ["sup/desktop"] and field(c, "author") == [TESTKEY], c[:300])
+check("start: body from / actor / manifest", c.endswith(f"from tester\nactor heartbeat\nmanifest {URL}\n"), c[-200:])
+code, out = sup("restart", "heartbeat", URL.replace("v0.1.0", "v0.2.0"))
+check("restart with a URL: a deploy, its manifest sent", code == 0 and "v0.2.0" in out and last_cmd().endswith("manifest " + URL.replace("v0.1.0", "v0.2.0") + "\n"), out)
+code, out = sup("restart", "heartbeat")
+check("restart without a URL: no manifest line", code == 0 and last_cmd().endswith("actor heartbeat\n"), last_cmd()[-80:])
+code, out = sup("status", "heartbeat")
+check("status: prints the state", code == 0 and "status heartbeat state Running" in out, out)
+code, out = sup("stop", "heartbeat")
+check("stop: stopped", code == 0 and "stopped heartbeat" in out and field(last_cmd(), "kind") == ["sup.stop"], out)
+code, out = sup("start", "nope", URL)
+check("a refusal: printed with its reason, exit 1", code == 1 and "refused: not in the manifests' hosts" in out, out)
+code, out = sup("status", "ghost", env={"SUP_WAIT": "3"})
+check("no reply in time: says so, exit 1", code == 1 and "no reply in 3 s" in out, out)
+code, out = sup("log", "heartbeat")
+ls = [l for l in out.split("\n") if "actor.started" in l]
+check("log: the actor's life, oldest first (three starts)", code == 0 and len(ls) == 3, out)
+n = len(cmds)
+for args, want in [(("start", "heartbeat"), "start NAME MANIFEST-URL"), (("start", "Heart", URL), "actor's name"),
+                   (("start", "heartbeat", "http://x/m.toml"), "start NAME MANIFEST-URL"), (("status", "heartbeat", "desktop", "x"), "too many words"),
+                   (("bogus", "heartbeat"), "start|restart|stop|status|log")]:
+    code, out = sup(*args)
+    check(f"refused before signing: sup {' '.join(args)}", code != 0 and want in out, out)
+code, out = sup("status", "heartbeat", env={"SUP_AS": ""})
+check("refused before signing: no --as", code != 0 and "whose command" in out, out)
+code, out = sup("--as", "nobody", "status", "heartbeat")
+check("a name whose key the daemon lacks: refused, nothing sent", code != 0 and "id.nobody" in out, out)
+time.sleep(1)
+check("none of the refusals sent anything", len(cmds) == n, len(cmds) - n)
+stop.set()
+print("test-sup: " + ("ok" if not fails else f"{len(fails)} failed"))
+sys.exit(1 if fails else 0)
+PY
