@@ -232,6 +232,35 @@ new = st2[4] if st2 else ""
 check("the resumed actor runs", status_of(new) == "Running", status_of(new))
 cs = admit("colin", "sup.stop", "from colin\nactor tick\n"); pass_()
 check("the new supervisor stops it on command", [x[1] for x in reply_to(cs)] == ["sup.stopped"] and status_of(new) != "Running", reply_to(cs))
+# a kept copy edited while the supervisor was down is refused, not run (lux): first the copy
+# alone (its sha256 no longer matches), then the copy and the record's sha256 together (the
+# handler check still refuses the process grant)
+import glob, hashlib as _h
+R_ = os.environ["R"]
+def edited(also_record):
+    c = admit("colin", "sup.start", f"from colin\nactor tick\nmanifest {P}tick/v1/tick.toml\n"); pass_()
+    rid = next((x[4] for x in reply_to(c) if x[1] == "sup.started"), "")
+    stop_sup()
+    ev(os.environ["K"], f'(kill-actor "{rid}")'); time.sleep(1)
+    copy = glob.glob(f"{R_}/sup-state/m/tick-*.toml")[0]
+    text = open(copy).read() + '\n[[handler]]\ntype = "process"\n'
+    open(copy, "w").write(text)
+    if also_record:
+        rec = f"{R_}/sup-state/actors"
+        old = open(rec).read().split()
+        sha = _h.sha256(text.encode()).hexdigest()
+        open(rec, "w").write(" ".join(old[:5] + [sha]) + "\n")
+        os.rename(copy, f"{R_}/sup-state/m/tick-{sha[:16]}.toml")   # the strongest edit: the copy renamed to match
+    print("start, after an edit:", new_sup("sup4" if not also_record else "sup5"))
+    ref = [x for x in life() if x[1] == "actor.refused"]
+    return rid, ref[-1] if ref else None
+rid, ref = edited(False)
+check("a kept copy edited alone is refused on resume (its sha256 changed), and not run",
+      ref is not None and "sha256 changed" in ref[5] and ref[2] == SUP and not [x for x in life() if x[1] == "actor.started" and x[3] and ref and x[3] == ref[3]], ref)
+for g in glob.glob(f"{R_}/sup-state/m/tick-*.toml"): os.remove(g)
+rid, ref = edited(True)
+check("a kept copy and its recorded sha256 edited together still fail the handler check, and nothing runs",
+      ref is not None and "asks for a 'process' handler" in ref[5], ref)
 print("test-supervisor: " + ("ok" if not fails else f"{len(fails)} failed"))
 sys.exit(1 if fails else 0)
 PY

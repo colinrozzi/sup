@@ -328,13 +328,24 @@
             (ended w (string-append "lifecycle " (clip (list-get e 1) 200)) "actor.crashed")))))))
   ; after the supervisor restarted: close the old run with actor.exited, then run the actor again
   ; from the manifest copy it kept (no new fetch: what runs is what was started), its
-  ; actor.started hung on that actor.exited, so the actor's life stays one line (ilse, 0261)
+  ; actor.started hung on that actor.exited, so the actor's life stays one line (ilse, 0261).
+  ; The copy sits in sup-state/, which the daemon's user can write, so it is checked again as a
+  ; start checks a fetched one: its sha256 must be the recorded one, and its form, handlers and
+  ; grants must pass today's config; else actor.refused and no spawn (lux).
+  (define resume-why (lambda (w copy)
+    (match (fs-read-text copy)
+      ((err e) "its kept manifest is gone")
+      ((ok text)
+        (if (not (string=? (sha256 text) (list-get w 5))) "its kept manifest isn't the one it started (its sha256 changed)"
+          (grants-why text))))))
   (define resume (lambda (w)
     (let (w2 (flush-events w))
       (let (x (life "actor.exited" (list-get w2 0) (list-get w2 1) (undash (list-get w2 2)) "it stopped when the supervisor restarted"))
         (let (copy (string-append (vector-ref PATHS 2) "/m/" (list-get w2 0) "-" (substring (list-get w2 5) 0 16) ".toml"))
           (begin
             (drop (list-get w2 0))
+            (let (why (resume-why w2 copy))
+            (if (not (string=? why "")) (begin (life "actor.refused" (list-get w2 0) "" (if (string=? x "") (undash (list-get w2 2)) x) (string-append "not run again: " why)) "refused")
             (match (spawn-actor (string-append (one "root") "/" copy))
               ((err e) (begin (life "actor.crashed" (list-get w2 0) "" (if (string=? x "") (undash (list-get w2 2)) x) "it couldn't be started again after the supervisor restarted") "lost"))
               ((ok id)
@@ -342,7 +353,7 @@
                   (monitor id) (chain-watch id)
                   (let (s (life "actor.started" (list-get w2 0) id (if (string=? x "") (undash (list-get w2 2)) x)
                                 (string-append "resumed after the supervisor restarted\nmanifest " (list-get w2 4) "\nsha256 " (list-get w2 5))))
-                    (begin (put (list (list-get w2 0) id (dash s) "-" (list-get w2 4) (list-get w2 5))) "resumed")))))))))))
+                    (begin (put (list (list-get w2 0) id (dash s) "-" (list-get w2 4) (list-get w2 5))) "resumed")))))))))))))
   (define sup-pass (lambda ()
     (begin (fs-mkdir (vector-ref PATHS 2))
            (let (r (scan (read-or (state "cursor") "") PAGES (list))) (begin (map flush-events (records)) r)))))

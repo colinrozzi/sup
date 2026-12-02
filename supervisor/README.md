@@ -51,6 +51,9 @@ finds them running in its record and watches them again, with no new run. An act
 while it was down (a whole-daemon restart ends them all) runs again from the manifest copy it
 kept, with no new fetch: the old run closes with `actor.exited` ("it stopped when the supervisor
 restarted"), and the new run's `actor.started` says "resumed" and hangs on it.
+The kept copy sits in `sup-state/`, which the daemon's user can write, so before it runs again it
+is checked as a fetched manifest is: its sha256 must be the recorded one, and its form, handlers
+and grants must pass today's config. Otherwise `actor.refused` says why, and it isn't run.
 
 ## Messages
 
