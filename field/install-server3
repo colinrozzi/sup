@@ -115,7 +115,7 @@ tar -C "$st" -cf - . | $SSH "set -e
   systemctl daemon-reload; systemctl enable sup-field-local.service sup-field.service >/dev/null 2>&1
   if ! systemctl is-active -q sup-field.service || [ \"\$(h daemon)\" != \"\$b_daemon\" ]; then
     systemctl restart sup-field-local.service; systemctl restart sup-field.service
-    echo 'sup-field: the whole daemon (re)started: any actors the supervisor ran have ended (start them again with sup)'
+    echo 'sup-field: the whole daemon (re)started: its actors end, and the supervisor runs them again from its record (sup #12)'
   else
     for x in node gate supervisor; do
       eval b=\\\$b_\$x; [ \"\$(h \$x)\" = \"\$b\" ] && continue

@@ -77,13 +77,13 @@ if ! ss -ltn | grep -q ":$PORT "; then
   if [ -n "$UNIT" ]; then systemctl --user restart "$UNIT.service"
   else "$TR" -p "$PORT" --config "$ROOT/../daemon.toml" serve > "$ROOT/../daemon.log" 2>&1 & fi
 elif [ "$(part daemon)" != "${was[daemon]}" ]; then
-  echo "install-desktop: the daemon's config changed, so the whole daemon restarts: every actor the supervisor ran has ended (start them again with sup)"
+  echo "install-desktop: the daemon's config changed, so the whole daemon restarts: its actors end, and the supervisor runs them again from its record (sup #12)"
   if [ -n "$UNIT" ]; then systemctl --user restart "$UNIT.service"
   else "$TR" -p "$PORT" down >/dev/null 2>&1; sleep 1; "$TR" -p "$PORT" --config "$ROOT/../daemon.toml" serve > "$ROOT/../daemon.log" 2>&1 & fi
 else
   for x in node peer supervisor; do
     [ "$(part $x)" = "${was[$x]}" ] && continue
-    [ $x = supervisor ] && echo "install-desktop: the supervisor's code changed, so it restarts: the actors it ran have ended (start them again with sup)"
+    [ $x = supervisor ] && echo "install-desktop: the supervisor's code changed, so it restarts: its actors keep running, and it watches them again (theater-repl v0.1.49, sup #12)"
     "$TR" -p "$PORT" stop "$x" >/dev/null 2>&1; "$TR" -p "$PORT" start "$x" >/dev/null && echo "install-desktop: restarted $x"
   done
 fi
