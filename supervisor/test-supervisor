@@ -200,6 +200,38 @@ check("a second pass answers nothing again", len(replies()) + len(life()) == n)
 os.remove(os.path.join(os.environ["R"], "sup-state/handled")); os.remove(os.path.join(os.environ["R"], "sup-state/cursor"))
 print("pass with its state lost:", pass_())
 check("with its handled list and cursor lost, its own replies in the field keep it from answering twice", len(replies()) + len(life()) == n, len(replies()) + len(life()) - n)
+# the supervisor restarts (a code change): its actors outlive its session (theater-repl v0.1.49),
+# so the new one watches them again; one that ended while it was down (as on a daemon restart)
+# runs again from its kept manifest (ilse, 0261)
+def new_sup(name):
+    sid = subprocess.run([os.environ["TR"], "-p", os.environ["DP"], "new", name], capture_output=True, text=True).stdout.strip()
+    subprocess.run([os.environ["TR"], "-p", os.environ["DP"], "eval", sid, "-"], input='(require supervisor "sup/supervisor.wisp")\n(event-buffer 64)\n(define on-actor-event (lambda (e) (sup-event e)))\n(define on-message (lambda (e) "ignored"))\n', capture_output=True, text=True)
+    os.environ["SS"] = sid
+    return ev(sid, "(sup-start)")
+def stop_sup(): subprocess.run([os.environ["TR"], "-p", os.environ["DP"], "stop", os.environ["SS"]], capture_output=True); time.sleep(1)
+cr = admit("colin", "sup.start", f"from colin\nactor tick\nmanifest {P}tick/v1/tick.toml\n"); pass_()
+before = [x for x in reply_to(cr) if x[1] == "sup.started"]
+old = before[0][4] if before else ""
+n0 = len(life())
+stop_sup()
+check("its actor outlives the supervisor's session", status_of(old) == "Running", status_of(old))
+print("start again:", new_sup("sup2"))
+check("the new supervisor watches it again: no new run, the same id", len(life()) == n0 and status_of(old) == "Running", life()[n0:])
+cq = admit("colin", "sup.status", "from colin\nactor tick\n"); pass_()
+check("and answers for it", [x[1] for x in reply_to(cq)] == ["sup.status"] and "state Running" in reply_to(cq)[0][5], reply_to(cq))
+stop_sup()
+ev(os.environ["K"], f'(kill-actor "{old}")'); time.sleep(1)
+print("start once more, its actor gone:", new_sup("sup3"))
+runs = [x for x in life() if x[1] in ("actor.exited", "actor.started")]
+ex2, st2 = (runs[-2], runs[-1]) if len(runs) >= 2 else (None, None)
+check("the old run closes with actor.exited (it stopped when the supervisor restarted)",
+      ex2 is not None and ex2[1] == "actor.exited" and ex2[4] == old and "supervisor restarted" in ex2[5], ex2)
+check("a resumed run starts from the kept manifest, hung on that actor.exited",
+      st2 is not None and st2[1] == "actor.started" and ex2 and st2[3] == [ex2[0]] and "resumed" in st2[5] and "tick/v1/" in st2[5] and st2[4] != old, st2)
+new = st2[4] if st2 else ""
+check("the resumed actor runs", status_of(new) == "Running", status_of(new))
+cs = admit("colin", "sup.stop", "from colin\nactor tick\n"); pass_()
+check("the new supervisor stops it on command", [x[1] for x in reply_to(cs)] == ["sup.stopped"] and status_of(new) != "Running", reply_to(cs))
 print("test-supervisor: " + ("ok" if not fails else f"{len(fails)} failed"))
 sys.exit(1 if fails else 0)
 PY
