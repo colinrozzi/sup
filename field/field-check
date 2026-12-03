@@ -1,9 +1,0 @@
-#!/usr/bin/env bash
-# field-check FIELD — exit 0 if FIELD is a git checkout of the field at field-pin's commit with no
-# local changes to its .wisp files (the installs copy those in); else say why and exit 1.
-set -u
-H=$(cd "$(dirname "$0")" && pwd); read -r tag commit < <(grep -v '^#' "$H/field-pin")
-f=${1:?field-check FIELD}
-head=$(git -C "$f" rev-parse HEAD 2>/dev/null) || { echo "field-check: $f isn't a git checkout of the field (git submodule update --init, or FIELD=a checkout at $tag)"; exit 1; }
-[ "$head" = "$commit" ] || { echo "field-check: $f is at $head, not field $tag ($commit)"; exit 1; }
-[ -z "$(git -C "$f" status --porcelain -- '*.wisp')" ] || { echo "field-check: $f has local changes to its .wisp files"; exit 1; }

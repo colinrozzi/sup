@@ -1,0 +1,14 @@
+#!/usr/bin/env bash
+# field-copy FIELD DEST — put the field's .wisp files at field-pin's commit into DEST (replacing any
+# there), taken from that commit in FIELD's git objects (git archive), never from its working tree:
+# the bytes are the commit's by construction, whatever the checkout holds (lux). FIELD is any git
+# checkout of the field that has the commit. Refuses, changing nothing, if it hasn't.
+set -euo pipefail
+H=$(cd "$(dirname "$0")" && pwd); read -r tag commit < <(grep -v '^#' "$H/field-pin")
+f=${1:?field-copy FIELD DEST}; dest=${2:?field-copy FIELD DEST}
+git -C "$f" cat-file -e "$commit^{commit}" 2>/dev/null \
+  || { echo "field-copy: $f has no commit $commit (field $tag): git submodule update --init, or FIELD=a field checkout"; exit 1; }
+t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+git -C "$f" archive "$commit" | tar -x -C "$t"
+ls "$t"/*.wisp >/dev/null 2>&1 || { echo "field-copy: field $tag has no .wisp files?"; exit 1; }
+mkdir -p "$dest"; rm -f "$dest"/*.wisp; cp "$t"/*.wisp "$dest/"

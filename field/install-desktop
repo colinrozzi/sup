@@ -3,8 +3,8 @@
 #   - its own theater-repl daemon on 127.0.0.1:7791 (systemd --user unit sup-field), root
 #     ~/work/sup-field/root, keys ~/.local/share/sup-field/keys; services: the node
 #     (127.0.0.1:7820) and the peer to server3's node through its gate on :7444;
-#   - in that root: the field's Wisp code at vendor/field/, from FIELD (default the vendor/field
-#     submodule), which must be the commit field-pin names (field-check); serve-supervisor.wisp
+#   - in that root: the field's Wisp code at vendor/field/: field-pin's commit, taken from FIELD's
+#     git objects (default the vendor/field submodule) by field-copy; serve-supervisor.wisp
 #     points the client at this node; needs theater-repl v0.1.50+ (relative requires); the rules, made from rules.in and
 #     the supervisors file;
 #   - its key sup.desktop, made once: the one id/ registrar, the gate's challenge key, and the
@@ -15,7 +15,6 @@
 # this again so the rules name it (and server3's install, so its rules do too).
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); FIELD=${FIELD:-$H/../vendor/field}
-"$H/field-check" "$FIELD" || exit 1
 ROOT=${SUP_ROOT:-$HOME/work/sup-field/root}; KEYS=${SUP_KEYS:-$HOME/.local/share/sup-field/keys}
 TR=${THEATER_REPL:-$HOME/.local/bin/theater-repl}; PORT=${SUP_PORT:-7791}; NODE=${SUP_NODE:-127.0.0.1:7820}
 UNIT=${SUP_UNIT-sup-field}   # SUP_UNIT= (empty): no systemd unit; the daemon runs in the background (test-field)
@@ -30,7 +29,7 @@ part() { { case $1 in
   supervisor) cat "$ROOT/serve-supervisor.wisp" "$ROOT"/sup/* "$ROOT"/vendor/field/*.wisp ;;
   esac 2>/dev/null; true; } | sha256sum; }   # (a part not there yet hashes as empty, not as an error under pipefail)
 declare -A was; for x in daemon node peer supervisor; do was[$x]=$(part $x); done
-rm -f "$ROOT"/vendor/field/*.wisp; cp "$FIELD"/*.wisp "$ROOT/vendor/field/"
+"$H/field-copy" "$FIELD" "$ROOT/vendor/field"
 sed "s/127\.0\.0\.1:7820/$NODE/" "$H/serve-node.wisp" > "$ROOT/serve-node.wisp"
 sed "s/127\.0\.0\.1:7820/$NODE/" "$H/desktop/serve-peer.wisp" > "$ROOT/serve-peer.wisp"
 printf desktop > "$ROOT/field/node"

@@ -12,11 +12,10 @@
 #     in server3's rules).
 # Pinned, as other root steps:  d=$(mktemp -d) && git -C ~/work/sup archive SHA | tar -x -C "$d" &&
 #   FIELD=~/work/sup/vendor/field "$d"/field/install-server3
-# (an archive has no submodule contents, so FIELD names a field checkout; it must be the commit
-# field-pin names, with no local changes, or this refuses: field-check)
+# (an archive has no submodule contents, so FIELD names a field checkout: field-copy takes
+# field-pin's commit from its git objects, never its working tree, and refuses if it lacks it)
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); FIELD=${FIELD:-$H/../vendor/field}
-"$H/field-check" "$FIELD" || exit 1
 SSH=${SUP_SSH:-ssh server3}; BASE=/var/lib/sup-field; PORT=7792
 TR=/var/lib/theater-repl/bin/theater-repl; TLS=/etc/theater-repl/tls/new.colinrozzi.com
 CMDS=$H/commanders; SUPS=$H/supervisors
@@ -24,7 +23,7 @@ dpub=$(awk '$1 == "desktop" {print $2}' "$SUPS")
 [ ${#dpub} = 64 ] || { echo "install-server3: the supervisors file has no desktop key: run install-desktop first"; exit 1; }
 st=$(mktemp -d); trap 'rm -rf "$st"' EXIT
 mkdir -p "$st/root/vendor/field" "$st/root/field"
-cp "$FIELD"/*.wisp "$st/root/vendor/field/"
+"$H/field-copy" "$FIELD" "$st/root/vendor/field"
 cp "$H/serve-node.wisp" "$H/server3/serve-gate.wisp" "$st/root/"
 printf server3 > "$st/root/field/node"
 echo "sup.desktop $dpub" > "$st/root/field/gate-keys"
