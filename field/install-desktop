@@ -5,7 +5,7 @@
 #     (127.0.0.1:7820) and the peer to server3's node through its gate on :7444;
 #   - in that root: the field's Wisp code at vendor/field/: field-pin's commit, taken from FIELD's
 #     git objects (default the vendor/field submodule) by field-copy; serve-supervisor.wisp
-#     points the client at this node; needs theater-repl v0.1.50+ (relative requires); the rules, made from rules.in and
+#     points the client at this node; needs theater-repl v0.1.52+ (field-pin's WISP); the rules, made from rules.in and
 #     the supervisors file;
 #   - its key sup.desktop, made once: the one id/ registrar, the gate's challenge key, and the
 #     signer of the desktop supervisor's replies and actors/desktop/ (0262);
