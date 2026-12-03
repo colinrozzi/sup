@@ -1,13 +1,13 @@
 #!/usr/bin/env bash
 # test-sup: bin/sup against a throwaway daemon (experiment 0263). Its own node (field/server.wisp
-# from experiment) and key store, so nothing reaches the live field or signs with a real key; a
+# from the pinned vendor/field) and key store, so nothing reaches the live field or signs with a real key; a
 # stand-in supervisor (this script's python) answers each sup.* command the way beck's spec says:
 # signed by sup.desktop, in sup/desktop, parented on the command. Checks: each verb's event (kind,
 # scope, body, signer), the reply printed, a refusal's exit code, no reply in time, log's order,
 # and the refusals sup makes itself before signing anything.
 set -u
 SUP=$(cd "$(dirname "$0")/.." && pwd)/bin/sup; TR=${THEATER_REPL:-theater-repl}
-FIELD=${FIELD_CODE:-$HOME/work/experiment/field}
+FIELD=${FIELD_CODE:-$(cd "$(dirname "$0")/.." && pwd)/vendor/field}   # the pinned field (vendor/field submodule)
 read DP NP < <(python3 -c '
 import socket
 ps = []
@@ -16,8 +16,8 @@ while len(ps) < 2:
     if p not in ps and p not in (7777, 7790, 7791, 7800, 7810, 7820): ps.append(p)
 print(*ps)')
 T=$(mktemp -d); R=$T/root
-mkdir -p $R/experiment/field $R/field $T/keys
-cp $FIELD/*.wisp $R/experiment/field/
+mkdir -p $R/vendor/field $R/field $T/keys
+cp $FIELD/*.wisp $R/vendor/field/
 printf t > $R/field/node
 printf '[filesystem]\nroot = "%s"\n[keys]\ndir = "%s"\n' "$R" "$T/keys" > $T/c.toml
 $TR -p $DP --config $T/c.toml serve > $T/d.log 2>&1 &
@@ -25,7 +25,7 @@ trap '$TR -p $DP down >/dev/null 2>&1; rm -rf "$T"' EXIT
 for i in $(seq 1 40); do ss -ltn | grep -q ":$DP " && break; sleep 0.3; done
 s=$($TR -p $DP new node)
 $TR -p $DP eval $s - >/dev/null <<W
-(require server "experiment/field/server.wisp")
+(require server "vendor/field/server.wisp")
 (define on-connection (lambda (cid) (field-connection cid)))
 (define on-data (lambda (e) (field-data "t" e)))
 (define on-close (lambda (e) (field-closed e)))

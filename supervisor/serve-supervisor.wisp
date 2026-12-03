@@ -4,6 +4,10 @@
 ; node's field/ids), it tries again every 10 s; then the supervisor's own timer runs the
 ; passes. The first try is on the timer, not here: a pass in a start file can reach the step
 ; limit (agent-host, 0253).
+; the field client talks to this machine's supervisors' node (field 0268: set here, not by
+; editing client.wisp; install-desktop rewrites the address for a test node)
+(require client "vendor/field/client.wisp")
+(field-client-at "127.0.0.1:7820")
 (require supervisor "sup/supervisor.wisp")
 (event-buffer 64)
 (define boot (lambda () (let (r (sup-start)) (begin (if (string=? r "started") (clear-interval "boot") 0) r))))

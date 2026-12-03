@@ -3,7 +3,7 @@
 ; key). server3 can't reach the desktop, so this one session does both directions: "server3"
 ; pulls server3's events in, "server3-push" pulls ours out. Every scope: this field holds
 ; nothing but supervisors' commands and their actors' lives. As field/desktop/serve-peer.wisp.
-(require peer "experiment/field/peer.wisp")
+(require peer "vendor/field/peer.wisp")
 (event-buffer 64)
 (fs-mkdir "field/peers")
 (define LOCAL "127.0.0.1:7820")

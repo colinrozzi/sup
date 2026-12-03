@@ -16,9 +16,8 @@ while len(ps) < 3:
     if p not in ps and p not in (7777, 7790, 7791, 7800, 7810, 7820): ps.append(p)
 print(*ps)')
 T=$(mktemp -d); R=$T/root; W=$T/web
-mkdir -p $R/experiment/field $R/sup $R/field $R/actors/tick/tick $T/keys
-cp $HOME/work/experiment/field/*.wisp $R/experiment/field/
-sed -i "s/(define FIELD \"127\.0\.0\.1:7800\")/(define FIELD \"127.0.0.1:$NP\")/" $R/experiment/field/client.wisp
+mkdir -p $R/vendor/field $R/sup $R/field $R/actors/tick/tick $T/keys
+cp $H/../vendor/field/*.wisp $R/vendor/field/   # the pinned field (vendor/field submodule)
 cp $H/supervisor.wisp $R/sup/
 printf '(define on-tick (lambda (name) "tick"))\n(set-interval "t" 1000)\n' > $R/actors/tick/tick/tick.wisp
 PREFIX="http://127.0.0.1:$WP/colinrozzi/"
@@ -32,7 +31,7 @@ trap '$TR -p $DP down >/dev/null 2>&1; kill $WEB 2>/dev/null; rm -rf "$T"' EXIT
 for i in $(seq 1 40); do ss -ltn | grep -q ":$DP " && ss -ltn | grep -q ":$WP " && break; sleep 0.3; done
 run() { local s=$($TR -p $DP new $1); $TR -p $DP eval $s - >/dev/null; echo $s; }
 run node >/dev/null <<E
-(require server "experiment/field/server.wisp")
+(require server "vendor/field/server.wisp")
 (event-buffer 64)
 (define on-connection (lambda (cid) (field-connection cid)))
 (define on-data (lambda (e) (field-data "t" e)))
@@ -45,7 +44,9 @@ for k in colin mallory sup.desktop; do
   pub=$($TR -p $DP eval $K "(match (key-new \"$k\") ((ok p) p) ((err e) e))" | tr -d '"')
   mkdir -p $R/field/ids/$k; echo "$pub test" > $R/field/ids/$k/keys
 done
-SS=$(run sup <<'E'
+SS=$(run sup <<E
+(require client "vendor/field/client.wisp")
+(field-client-at "127.0.0.1:$NP")
 (require supervisor "sup/supervisor.wisp")
 (event-buffer 64)
 (define on-actor-event (lambda (e) (sup-event e)))
@@ -213,7 +214,7 @@ check("with its handled list and cursor lost, its own replies in the field keep 
 # runs again from its kept manifest (ilse, 0261)
 def new_sup(name):
     sid = subprocess.run([os.environ["TR"], "-p", os.environ["DP"], "new", name], capture_output=True, text=True).stdout.strip()
-    subprocess.run([os.environ["TR"], "-p", os.environ["DP"], "eval", sid, "-"], input='(require supervisor "sup/supervisor.wisp")\n(event-buffer 64)\n(define on-actor-event (lambda (e) (sup-event e)))\n(define on-message (lambda (e) "ignored"))\n', capture_output=True, text=True)
+    subprocess.run([os.environ["TR"], "-p", os.environ["DP"], "eval", sid, "-"], input=f'(require client "vendor/field/client.wisp")\n(field-client-at "127.0.0.1:{os.environ["NP"]}")\n(require supervisor "sup/supervisor.wisp")\n(event-buffer 64)\n(define on-actor-event (lambda (e) (sup-event e)))\n(define on-message (lambda (e) "ignored"))\n', capture_output=True, text=True)
     os.environ["SS"] = sid
     return ev(sid, "(sup-start)")
 def stop_sup():

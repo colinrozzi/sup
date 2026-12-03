@@ -11,19 +11,20 @@
 #     to the supervisors file (then install-desktop registers it, and a second run of this puts it
 #     in server3's rules).
 # Pinned, as other root steps:  d=$(mktemp -d) && git -C ~/work/sup archive SHA | tar -x -C "$d" &&
-#   FIELD=... "$d"/field/install-server3
+#   FIELD=~/work/sup/vendor/field "$d"/field/install-server3
+# (an archive has no submodule contents, so FIELD names a field checkout; it must be the commit
+# field-pin names, with no local changes, or this refuses: field-check)
 set -euo pipefail
-H=$(cd "$(dirname "$0")" && pwd); FIELD=${FIELD:-$HOME/work/experiment/field}
+H=$(cd "$(dirname "$0")" && pwd); FIELD=${FIELD:-$H/../vendor/field}
+"$H/field-check" "$FIELD" || exit 1
 SSH=${SUP_SSH:-ssh server3}; BASE=/var/lib/sup-field; PORT=7792
 TR=/var/lib/theater-repl/bin/theater-repl; TLS=/etc/theater-repl/tls/new.colinrozzi.com
 CMDS=$H/commanders; SUPS=$H/supervisors
 dpub=$(awk '$1 == "desktop" {print $2}' "$SUPS")
 [ ${#dpub} = 64 ] || { echo "install-server3: the supervisors file has no desktop key: run install-desktop first"; exit 1; }
 st=$(mktemp -d); trap 'rm -rf "$st"' EXIT
-mkdir -p "$st/root/experiment/field" "$st/root/field"
-cp "$FIELD"/*.wisp "$st/root/experiment/field/"
-sed -i 's/(define FIELD "127\.0\.0\.1:7800")/(define FIELD "127.0.0.1:7820")/' "$st/root/experiment/field/client.wisp"
-grep -q '(define FIELD "127.0.0.1:7820")' "$st/root/experiment/field/client.wisp" || { echo "install-server3: client.wisp's FIELD line has changed; fix the sed"; exit 1; }
+mkdir -p "$st/root/vendor/field" "$st/root/field"
+cp "$FIELD"/*.wisp "$st/root/vendor/field/"
 cp "$H/serve-node.wisp" "$H/server3/serve-gate.wisp" "$st/root/"
 printf server3 > "$st/root/field/node"
 echo "sup.desktop $dpub" > "$st/root/field/gate-keys"
@@ -87,7 +88,7 @@ WantedBy=multi-user.target
 SVC
 # the code and config are root's (theater can't change what runs); the store and keys are theater's
 tar -C "$st" -cf - . | $SSH "set -e
-  install -d -o root -g root -m 755 $BASE $BASE/root $BASE/root/experiment $BASE/root/experiment/field
+  install -d -o root -g root -m 755 $BASE $BASE/root $BASE/root/vendor $BASE/root/vendor/field
   # field/ is root:theater 1775, as today's field's (lux): the node creates its own files (group write),
   # and the sticky bit stops theater renaming or deleting root's rules, gate-keys and node files
   install -d -o root -g theater -m 1775 $BASE/root/field; chown root:theater $BASE/root/field; chmod 1775 $BASE/root/field
@@ -99,13 +100,13 @@ tar -C "$st" -cf - . | $SSH "set -e
   # only when its config or units did, since that ends every actor the supervisor runs there
   h() { case \$1 in
     daemon) cat $BASE/daemon.toml /etc/systemd/system/sup-field.service /etc/systemd/system/sup-field-local.service ;;
-    node) cat $BASE/root/serve-node.wisp $BASE/root/experiment/field/*.wisp ;;
-    gate) cat $BASE/root/serve-gate.wisp $BASE/root/experiment/field/*.wisp ;;
-    supervisor) cat $BASE/root/serve-supervisor.wisp $BASE/root/sup/* $BASE/root/experiment/field/*.wisp ;;
+    node) cat $BASE/root/serve-node.wisp $BASE/root/vendor/field/*.wisp ;;
+    gate) cat $BASE/root/serve-gate.wisp $BASE/root/vendor/field/*.wisp ;;
+    supervisor) cat $BASE/root/serve-supervisor.wisp $BASE/root/sup/* $BASE/root/vendor/field/*.wisp ;;
     esac 2>/dev/null | sha256sum; }
   b_daemon=\$(h daemon); b_node=\$(h node); b_gate=\$(h gate); b_supervisor=\$(h supervisor)
   t=\$(mktemp -d); tar -x -C \$t
-  install -o root -g root -m 644 \$t/root/experiment/field/*.wisp $BASE/root/experiment/field/
+  rm -f $BASE/root/vendor/field/*.wisp; install -o root -g root -m 644 \$t/root/vendor/field/*.wisp $BASE/root/vendor/field/
   install -o root -g root -m 644 \$t/root/serve-node.wisp \$t/root/serve-gate.wisp $BASE/root/
   install -o root -g root -m 644 \$t/daemon.toml $BASE/daemon.toml
   # the trust files are root's, read-only to theater and so to every actor in this daemon (lux)
