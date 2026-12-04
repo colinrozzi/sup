@@ -33,8 +33,10 @@ $TR -p $DP eval $s - >/dev/null <<W
 W
 for i in $(seq 1 40); do ss -ltn | grep -q ":$NP " && break; sleep 0.3; done
 K=$($TR -p $DP new keys)
-for k in id.tester sup.desktop; do $TR -p $DP eval $K "(key-new \"$k\")" >/dev/null; done
-export SUP SUP_NODE=127.0.0.1:$NP SUP_SIGNER=$DP SUP_AS=tester DP K TR
+for k in id.tester sup.desktop sup.fake; do $TR -p $DP eval $K "(key-new \"$k\")" >/dev/null; done
+# the supervisors file: desktop's supervisor is sup.desktop's key (sup.fake is no one's)
+printf 'desktop %s\n' "$($TR -p $DP eval $K '(match (key-public "sup.desktop") ((ok k) k) ((err e) e))' | tr -d '"')" > $T/supervisors
+export SUP SUP_NODE=127.0.0.1:$NP SUP_SIGNER=$DP SUP_AS=tester SUP_SUPERVISORS=$T/supervisors DP K TR
 python3 -I - <<'PY'
 import hashlib, os, socket, subprocess, sys, threading, time
 fails = []
@@ -57,12 +59,14 @@ def get(eid):
 def field(f, k): return [l[len(k) + 1:] for l in f.split("\n") if l.startswith(k + " ")]
 SUPKEY = ev('(match (key-public "sup.desktop") ((ok k) k) ((err e) e))')
 TESTKEY = ev('(match (key-public "id.tester") ((ok k) k) ((err e) e))')
-def admit(scope, kind, body, parents=()):
+FAKEKEY = ev('(match (key-public "sup.fake") ((ok k) k) ((err e) e))')
+def admit(scope, kind, body, parents=(), signer="sup.desktop"):
     b = body.encode()
-    text = (f"field 1\nauthor {SUPKEY}\nscope {scope}\nkind {kind}\ntime {int(time.time()*1000)}\n"
+    author = SUPKEY if signer == "sup.desktop" else FAKEKEY
+    text = (f"field 1\nauthor {author}\nscope {scope}\nkind {kind}\ntime {int(time.time()*1000)}\n"
             + "".join(f"parent {p}\n" for p in sorted(parents)) + f"body {len(b)}\n").encode() + b
     eid = hashlib.sha256(text).hexdigest()
-    sig = ev(f'(match (sign "sup.desktop" "{eid}") ((ok v) v) ((err e) e))')
+    sig = ev(f'(match (sign "{signer}" "{eid}") ((ok v) v) ((err e) e))')
     w, r = ask(f"admit {sig} {len(text)}\n".encode() + text); assert w == "ok", r
     return eid
 # the stand-in supervisor: answers every sup.* command once, unless told to stay quiet
@@ -76,12 +80,16 @@ def supervisor():
             if l.count(" ") < 2: continue
             eid, _, kind = l.split(" ", 2)
             f = get(eid)
-            if eid in seen or field(f, "author") == [SUPKEY]: continue
+            if eid in seen or field(f, "author") in ([SUPKEY], [FAKEKEY]): continue
             seen.add(eid); cmds[eid] = f
             body = f.split("\n", 1)[1].split("\nbody ", 1)[1].split("\n", 1)[1]
             hs = dict(x.split(" ", 1) for x in body.split("\n") if " " in x)
             a = hs.get("actor", "")
             if a in quiet: continue
+            if a == "forged":   # someone else's key answers, as sup.desktop would (0276)
+                admit("sup/desktop", "sup.status", f"from sup.desktop\nactor {a}\nstate Running\n", [eid], signer="sup.fake")
+                admit(f"actors/desktop/{a}", "actor.started", f"from sup.desktop\nactor {a}\nid 0bad00\n", [eid], signer="sup.fake")
+                continue
             if a == "nope":
                 admit("sup/desktop", "sup.refused", f"from sup.desktop\nactor {a}\n\nnot in the manifests' hosts\n", [eid]); continue
             verb = kind.split(".", 1)[1]
@@ -130,6 +138,12 @@ code, out = sup("--as", "nobody", "status", "heartbeat")
 check("a name whose key the daemon lacks: refused, nothing sent", code != 0 and "id.nobody" in out, out)
 time.sleep(1)
 check("none of the refusals sent anything", len(cmds) == n, len(cmds) - n)
+# 0276: the node no longer checks who signs in sup/ or actors/; sup takes only the machine's key
+code, out = sup("status", "forged", env={"SUP_WAIT": "5"})
+check("a reply signed by another key than desktop's supervisor's is no reply", code != 0 and "no reply" in out, out)
+code, out = sup("log", "forged")
+check("sup log leaves out actors/ events another key signed, and says so",
+      "nothing in actors/desktop/forged yet" in out and "left out" in out and "0bad00" not in out, out)
 stop.set()
 print("test-sup: " + ("ok" if not fails else f"{len(fails)} failed"))
 sys.exit(1 if fails else 0)
