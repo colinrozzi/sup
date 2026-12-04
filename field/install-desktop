@@ -3,8 +3,9 @@
 #   - its own theater-repl daemon on 127.0.0.1:7791 (systemd --user unit sup-field), root
 #     ~/work/sup-field/root, keys ~/.local/share/sup-field/keys; services: the node
 #     (127.0.0.1:7820) and the peer to server3's node through its gate on :7444;
-#   - in that root: the field's Wisp code (FIELD, default ~/work/experiment/field) at
-#     experiment/field/, its client pointed at this node; the rules, made from rules.in and
+#   - in that root: the field's Wisp code at vendor/field/: field-pin's commit, taken from FIELD's
+#     git objects (default the vendor/field submodule) by field-copy; serve-supervisor.wisp
+#     points the client at this node; needs theater-repl v0.1.52+ (field-pin's WISP); the rules, made from rules.in and
 #     the supervisors file;
 #   - its key sup.desktop, made once: the one id/ registrar, the gate's challenge key, and the
 #     signer of the desktop supervisor's replies and actors/desktop/ (0262);
@@ -13,24 +14,22 @@
 # It prints sup.desktop's line for the supervisors file the first time; commit it, then run
 # this again so the rules name it (and server3's install, so its rules do too).
 set -euo pipefail
-H=$(cd "$(dirname "$0")" && pwd); FIELD=${FIELD:-$HOME/work/experiment/field}
+H=$(cd "$(dirname "$0")" && pwd); FIELD=${FIELD:-$H/../vendor/field}
 ROOT=${SUP_ROOT:-$HOME/work/sup-field/root}; KEYS=${SUP_KEYS:-$HOME/.local/share/sup-field/keys}
 TR=${THEATER_REPL:-$HOME/.local/bin/theater-repl}; PORT=${SUP_PORT:-7791}; NODE=${SUP_NODE:-127.0.0.1:7820}
 UNIT=${SUP_UNIT-sup-field}   # SUP_UNIT= (empty): no systemd unit; the daemon runs in the background (test-field)
 CMDS=${SUP_COMMANDERS:-$H/commanders}; SUPS=${SUP_SUPERVISORS:-$H/supervisors}
-mkdir -p "$ROOT/experiment/field" "$ROOT/field" "$KEYS"; chmod 700 "$KEYS"
+mkdir -p "$ROOT/vendor/field" "$ROOT/field" "$KEYS"; chmod 700 "$KEYS"
 # what each part runs, hashed before and after this install: a rerun restarts only what changed,
 # and the whole daemon only when its config did, since that ends every actor the supervisor runs
 part() { { case $1 in
   daemon) cat "$ROOT/../daemon.toml" "$HOME/.config/systemd/user/$UNIT.service" ;;
-  node) cat "$ROOT/serve-node.wisp" "$ROOT"/experiment/field/*.wisp ;;
-  peer) cat "$ROOT/serve-peer.wisp" "$ROOT"/experiment/field/*.wisp ;;
-  supervisor) cat "$ROOT/serve-supervisor.wisp" "$ROOT"/sup/* "$ROOT"/experiment/field/*.wisp ;;
+  node) cat "$ROOT/serve-node.wisp" "$ROOT"/vendor/field/*.wisp ;;
+  peer) cat "$ROOT/serve-peer.wisp" "$ROOT"/vendor/field/*.wisp ;;
+  supervisor) cat "$ROOT/serve-supervisor.wisp" "$ROOT"/sup/* "$ROOT"/vendor/field/*.wisp ;;
   esac 2>/dev/null; true; } | sha256sum; }   # (a part not there yet hashes as empty, not as an error under pipefail)
 declare -A was; for x in daemon node peer supervisor; do was[$x]=$(part $x); done
-cp "$FIELD"/*.wisp "$ROOT/experiment/field/"
-sed -i 's/(define FIELD "127\.0\.0\.1:7800")/(define FIELD "127.0.0.1:7820")/' "$ROOT/experiment/field/client.wisp"
-grep -q '(define FIELD "127.0.0.1:7820")' "$ROOT/experiment/field/client.wisp" || { echo "install-desktop: client.wisp's FIELD line has changed; fix the sed"; exit 1; }
+"$H/field-copy" "$FIELD" "$ROOT/vendor/field"
 sed "s/127\.0\.0\.1:7820/$NODE/" "$H/serve-node.wisp" > "$ROOT/serve-node.wisp"
 sed "s/127\.0\.0\.1:7820/$NODE/" "$H/desktop/serve-peer.wisp" > "$ROOT/serve-peer.wisp"
 printf desktop > "$ROOT/field/node"
@@ -54,7 +53,7 @@ TOML
 SUPV=$H/../supervisor
 if [ -f "$SUPV/supervisor.wisp" ]; then
   mkdir -p "$ROOT/sup"
-  cp "$SUPV/supervisor.wisp" "$ROOT/sup/"; cp "$SUPV/serve-supervisor.wisp" "$ROOT/"
+  cp "$SUPV/supervisor.wisp" "$ROOT/sup/"; sed "s/127\.0\.0\.1:7820/$NODE/" "$SUPV/serve-supervisor.wisp" > "$ROOT/serve-supervisor.wisp"
   { echo "machine desktop"; echo "commanders $(awk '!/^#/ && NF {print $1}' "$CMDS" | sort -u | tr '\n' ' ')"
     echo "manifests https://raw.githubusercontent.com/colinrozzi/"; echo "root $ROOT"; } > "$ROOT/sup/config"
   printf '[[service]]\nname = "supervisor"\nstart = "serve-supervisor.wisp"\n' >> "$ROOT/../daemon.toml"

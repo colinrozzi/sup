@@ -6,9 +6,9 @@
 #   - sup/<machine>: a registered id may write, an unregistered key may not;
 #   - actors/<machine>/: only that machine's supervisor key, not a commander, not another machine's;
 #   - id/: only sup.desktop registers; a commander can't register anyone.
-#   test-field [FIELD]   (FIELD: a field checkout, default ~/work/experiment/field)
+#   test-field [FIELD]   (FIELD: a field checkout at field-pin, default the vendor/field submodule)
 set -u
-H=$(cd "$(dirname "$0")" && pwd); export FIELD=${1:-${FIELD:-$HOME/work/experiment/field}}
+H=$(cd "$(dirname "$0")" && pwd); export FIELD=${1:-${FIELD:-$H/../vendor/field}}
 TR=${THEATER_REPL:-$HOME/.local/bin/theater-repl}
 free() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 T=$(mktemp -d); P=$(free); N=$(free)

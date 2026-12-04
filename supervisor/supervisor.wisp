@@ -38,7 +38,7 @@
   (provide sup-start sup-tick sup-pass sup-event sup-check sup-paths url-ok?)
   (require list "std/list.wisp")
   (require str "std/str.wisp")
-  (require client "experiment/field/client.wisp")
+  (require client "vendor/field/client.wisp")
 
   (define MAX-AGE 3600000s64)
   (define PAGES 20)
@@ -179,7 +179,7 @@
   ; ── posting ───────────────────────────────────────────────────────────
   ; -> the event's id, or "" (logged; the chain goes on from the event before)
   (define post (lambda (sc kind actor id parent text)
-    (let (r (field-post-to FIELD (NAME) sc kind
+    (let (r (field-post-to (field-addr) (NAME) sc kind
                            (cat (list "from " (NAME) "\nactor " actor "\nid " (dash id) "\n\n" text "\n"))
                            (if (string=? parent "") (list) (list parent)) (list)))
       (if (= (string-len r) 64) r (begin (log (cat (list kind " " actor " not posted: " r))) "")))))
@@ -287,7 +287,7 @@
   (define mark (lambda (id) (if (handled? id) 0 (fs-append (state "handled") (string-append id "\n")))))
   (define handle (lambda (id seen)
     (if (handled? id) "already"
-      (let (ev (field-read FIELD id))
+      (let (ev (field-read (field-addr) id))
         (if (= (length ev) 1) (list-get ev 0)
           ; sup.status is both a command and a reply: its own replies are never commands
           (if (match (key-public (NAME)) ((ok k) (string=? (list-get ev 2) k)) ((err e) 0)) (begin (mark id) "own reply")
@@ -303,7 +303,7 @@
                           (status actor id)))))))))))))))
   ; its own reply in the field marks the command answered, so a lost state never acts twice
   (define note-reply (lambda (id)
-    (let (ev (field-read FIELD id))
+    (let (ev (field-read (field-addr) id))
       (if (= (length ev) 1) 0
         (match (key-public (NAME)) ((ok k) (if (string=? (list-get ev 2) k) (map mark (list-get ev 6)) 0)) ((err e) 0))))))
   (define sort-out (lambda (es i reqs)
@@ -316,7 +316,7 @@
   (define act (lambda (ids i seen) (if (>= i (length ids)) 0 (begin (handle (list-get ids i) seen) (act ids (+ i 1) seen)))))
   ; read every new page first (so its own replies are noted), act, then move the cursor
   (define scan (lambda (cursor n reqs)
-    (let (r (field-scope-after FIELD cursor (scope) ""))
+    (let (r (field-scope-after (field-addr) cursor (scope) ""))
       (if (= (list-get r 2) -1) "store unreachable"
         (let (reqs2 (sort-out (list-get r 1) 0 reqs))
           (let (next (if (string=? (list-get r 0) "") cursor (list-get r 0)))
