@@ -24,6 +24,9 @@ registered ids (colin, tova, remy) whose key that daemon holds.
     SUP_SIGNER  the theater-repl port that holds the id.* keys (7777)
     SUP_AS      the name to sign as, when --as is not given
     SUP_WAIT    seconds to wait for a reply (60; 0: don't wait)
+    SUP_SUPERVISORS  the supervisors file: each machine's supervisor key (field/supervisors here).
+                A reply in sup/MACHINE, or an event in actors/MACHINE/, counts only when that key
+                signed it: the node no longer checks (field 0276), so sup does (lux)
 """
 import hashlib
 import os
@@ -34,6 +37,16 @@ import sys
 import time
 
 NODE = os.environ.get("SUP_NODE", "127.0.0.1:7820")
+SUPERVISORS = os.environ.get("SUP_SUPERVISORS", os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "field", "supervisors"))
+
+
+def supervisor_keys(machine):
+    """machine's supervisor keys, from the supervisors file ("<machine> <key>" lines); none if unknown."""
+    try:
+        with open(SUPERVISORS) as f:
+            return {w[1] for w in (l.split() for l in f if not l.startswith("#")) if len(w) >= 2 and w[0] == machine}
+    except OSError:
+        return set()
 SIGNER = os.environ.get("SUP_SIGNER", "7777")
 WAIT = int(os.environ.get("SUP_WAIT", "60"))
 NAME = re.compile(r"^[a-z][a-z0-9-]{0,31}$")        # an actor's name (beck's spec, e7abd6f5)
@@ -160,13 +173,14 @@ def say(kind, body):
     return " ".join(x for x in (verb, hs.get("actor", ""), rest, text) if x)
 
 
-def await_reply(scope, after, cmd):
+def await_reply(scope, after, cmd, keys):
     deadline = time.time() + WAIT
     while time.time() < deadline:
         cur, more, es = follow(after, scope, "sup.")
         for eid, _, kind in es:
             ev = get(eid)
-            if ev and cmd in ev["parents"]:
+            # a reply by any other key than the machine's supervisor's is not its reply (0276)
+            if ev and cmd in ev["parents"] and ev.get("author") in keys:
                 return kind, ev
         if cur != "-":
             after = cur
@@ -183,7 +197,7 @@ def command(me, verb, actor, url, machine):
     print(f"sent sup.{verb} {actor} to {machine}: {cmd}")
     if WAIT <= 0:
         return 0
-    got = await_reply(scope, after, cmd)
+    got = await_reply(scope, after, cmd, supervisor_keys(machine))
     if not got:
         print(f"no reply in {WAIT} s (is the supervisor on {machine} running? sup log {actor} {machine})")
         return 1
@@ -193,12 +207,15 @@ def command(me, verb, actor, url, machine):
 
 
 def log(actor, machine):
-    after, n = "-", 0
+    after, n, keys, skipped = "-", 0, supervisor_keys(machine), 0
     while True:
         cur, more, es = follow(after, f"actors/{machine}/{actor}")
         for eid, _, kind in es:
             ev = get(eid)
             if not ev:
+                continue
+            if ev.get("author") not in keys:   # not this machine's supervisor's (0276)
+                skipped += 1
                 continue
             t = time.strftime("%m-%d %H:%M:%S", time.localtime(int(ev.get("time", "0")) / 1000))
             print(f"{t} {kind} [{eid[:8]}] {say(kind, ev['body'])}")
@@ -206,6 +223,8 @@ def log(actor, machine):
         if not more or cur == "-":
             break
         after = cur
+    if skipped:
+        print(f"({skipped} event{'s' if skipped != 1 else ''} not signed by {machine}'s supervisor key left out)")
     if n == 0:
         print(f"nothing in actors/{machine}/{actor} yet")
     return 0
