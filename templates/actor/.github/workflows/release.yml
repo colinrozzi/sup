@@ -23,7 +23,7 @@ env:
   # The Granite compiler and the theater-repl the spawn check runs: colinrozzi/wisp at
   # this release. Keep it at the theater-repl version the supervisors run, so the wasm's
   # interface metadata is a version their Theater reads.
-  WISP_TAG: v0.1.53
+  WISP_TAG: v0.1.55
 
 jobs:
   build:
