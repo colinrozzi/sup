@@ -38,7 +38,7 @@ for k in id.tester sup.desktop sup.fake; do $TR -p $DP eval $K "(key-new \"$k\")
 printf 'desktop %s\n' "$($TR -p $DP eval $K '(match (key-public "sup.desktop") ((ok k) k) ((err e) e))' | tr -d '"')" > $T/supervisors
 export SUP SUP_NODE=127.0.0.1:$NP SUP_SIGNER=$DP SUP_AS=tester SUP_SUPERVISORS=$T/supervisors DP K TR
 python3 -I - <<'PY'
-import hashlib, os, socket, subprocess, sys, threading, time
+import hashlib, os, re, socket, subprocess, sys, threading, time
 fails = []
 def check(what, cond, info=""):
     print(("ok   " if cond else "FAIL ") + what + (f"  ({info})" if info and not cond else ""))
@@ -129,7 +129,7 @@ check("log: the actor's life, oldest first (three starts)", code == 0 and len(ls
 n = len(cmds)
 for args, want in [(("start", "heartbeat"), "start NAME MANIFEST-URL"), (("start", "Heart", URL), "actor's name"),
                    (("start", "heartbeat", "http://x/m.toml"), "start NAME MANIFEST-URL"), (("status", "heartbeat", "desktop", "x"), "too many words"),
-                   (("bogus", "heartbeat"), "start|restart|stop|status|log")]:
+                   (("bogus", "heartbeat"), "start|restart|stop|status|log"), (("note",), "note TEXT")]:
     code, out = sup(*args)
     check(f"refused before signing: sup {' '.join(args)}", code != 0 and want in out, out)
 code, out = sup("status", "heartbeat", env={"SUP_AS": ""})
@@ -144,6 +144,15 @@ check("a reply signed by another key than desktop's supervisor's is no reply", c
 code, out = sup("log", "forged")
 check("sup log leaves out actors/ events another key signed, and says so",
       "nothing in actors/desktop/forged yet" in out and "left out" in out and "0bad00" not in out, out)
+# a note (tova, 12-05): kind note in sup/<as>, body the words, signed with id.<as>; prints its id
+code, out = sup("note", "the", "first", "event")
+nid = out.strip().split("\n")[-1]
+n = get(nid) if re.fullmatch(r"[0-9a-f]{64}", nid) else ""
+check("note: prints the id of a note in sup/tester, kind note, signed by id.tester, body the words",
+      code == 0 and n and field(n, "kind") == ["note"] and field(n, "scope") == ["sup/tester"] and field(n, "author") == [TESTKEY]
+      and n.endswith("\nthe first event"), out + " " + str(n)[:300])
+code, out = sup("note", "hi", env={"SUP_AS": ""})
+check("note refused before signing: no --as", code != 0 and "whose note" in out, out)
 stop.set()
 print("test-sup: " + ("ok" if not fails else f"{len(fails)} failed"))
 sys.exit(1 if fails else 0)

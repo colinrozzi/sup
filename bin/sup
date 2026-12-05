@@ -8,6 +8,8 @@
     sup [--as NAME] stop NAME [MACHINE]
     sup [--as NAME] status NAME [MACHINE]
     sup log NAME [MACHINE]                           the actor's life: actors/MACHINE/NAME, oldest first
+    sup [--as NAME] note TEXT...                     a note: kind note in sup/NAME, body TEXT, signed
+                                                     with id.NAME; prints its id (no reply to wait for)
 
 MACHINE is desktop unless given. A command is a sup.<verb> event in sup/MACHINE, body
 'from NAME / actor NAME [/ manifest URL]', signed with id.<--as> and admitted to the
@@ -240,8 +242,18 @@ def main(argv):
         print(__doc__.strip())
         return 0
     verb, args = argv[0], argv[1:]
+    if verb == "note":
+        text = " ".join(args).strip()
+        if not text:
+            die("note TEXT")
+        if not me:
+            die("whose note? --as NAME (or SUP_AS): a registered id whose key the daemon holds")
+        if not ID.match(me):
+            die("bad name for --as")
+        print(admit(me, f"sup/{me}", "note", text))
+        return 0
     if verb not in ("start", "stop", "restart", "status", "log") or not args:
-        die("start|restart|stop|status|log NAME ... (sup --help)")
+        die("start|restart|stop|status|log NAME ..., or note TEXT (sup --help)")
     actor = args[0]
     if not NAME.match(actor):
         die("an actor's name is a lower-case letter, then letters, digits or '-', at most 32")
