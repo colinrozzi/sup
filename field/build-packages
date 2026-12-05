@@ -1,0 +1,53 @@
+#!/usr/bin/env bash
+# build-packages OUT — build the field node's and the viewer's bundled packages (experiment 0290)
+# into OUT (OUT/field-node.wasm, OUT/field-viewer.wasm), with the theater-repl bundle-pin names,
+# from field-pin's and viewer-pin's commits, and refuse unless each comes out as bundle-pin says.
+# A bundle is reproducible: the same sources and the same theater-repl give the same bytes (ilse,
+# beck, 12-05), so the shas here are checkable by anyone from the pins (lux's bundle-pin).
+#   - theater-repl: that release's linux binary, downloaded to OUT/theater-repl and refused unless
+#     its sha256 is bundle-pin's (the interpreter in each package is that binary's own)
+#   - field-node.wasm: node.wisp and the modules it loads, under field/, at field-pin's commit
+#   - field-viewer.wasm: field-view's package-start.wisp and viewer.wisp at viewer-pin's commit, and
+#     the vendor/field/peer.wisp and paths.wisp of the field commit field-view pins there
+# All sources come from git objects (git archive), never a working tree, as field-copy does (lux).
+#   FIELD=<a field checkout> FIELD_VIEW=<a field-view checkout> build-packages OUT [--print]
+#   --print: build, and print the bundle-pin lines these sources give instead of checking them
+set -euo pipefail
+H=$(cd "$(dirname "$0")" && pwd)
+FIELD=${FIELD:-$H/../vendor/field}; FIELD_VIEW=${FIELD_VIEW:-$HOME/work/field-view}
+out=${1:?build-packages OUT [--print]}; print=${2:-}
+pin() { grep -v '^#' "$H/bundle-pin" | awk -v k="$1" '$1 == k {print $NF}'; }
+read -r ftag fcommit < <(grep -v '^#' "$H/field-pin"); read -r _ vcommit < <(grep -v '^#' "$H/viewer-pin")
+ver=$(grep -v '^#' "$H/bundle-pin" | awk '$1 == "theater-repl" {print $2}')
+mkdir -p "$out"; t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
+# the bundler
+url="https://github.com/colinrozzi/wisp/releases/download/$ver/theater-repl-linux-x86_64"
+curl -fsSL --retry 3 -o "$out/theater-repl" "$url"
+got=$(sha256sum "$out/theater-repl" | cut -d' ' -f1)
+[ "$got" = "$(pin theater-repl)" ] || { echo "build-packages: theater-repl $ver is $got, not bundle-pin's $(pin theater-repl)"; rm -f "$out/theater-repl"; exit 1; }
+chmod 755 "$out/theater-repl"
+need() { git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null || { echo "build-packages: $1 has no commit $2 ($3)"; exit 1; }; }
+# the node
+need "$FIELD" "$fcommit" "field $ftag"
+NODE="node server store subscribe door forwarder paths idmodel"
+mkdir -p "$t/node/field"
+git -C "$FIELD" archive "$fcommit" $(for f in $NODE; do printf '%s.wisp ' $f; done) | tar -x -C "$t/node/field"
+"$out/theater-repl" bundle "$out/field-node" "$t/node" $(for f in $NODE; do printf 'field/%s.wisp ' $f; done) >/dev/null
+# the viewer, and the field commit field-view pins
+need "$FIELD_VIEW" "$vcommit" "field-view"
+vf=$(git -C "$FIELD_VIEW" ls-tree "$vcommit" vendor/field | awk '{print $3}')
+need "$FIELD" "$vf" "field-view's vendor/field"
+mkdir -p "$t/viewer/vendor/field"
+git -C "$FIELD_VIEW" archive "$vcommit" package-start.wisp viewer.wisp | tar -x -C "$t/viewer"
+git -C "$FIELD" archive "$vf" peer.wisp paths.wisp | tar -x -C "$t/viewer/vendor/field"
+"$out/theater-repl" bundle "$out/field-viewer" "$t/viewer" package-start.wisp viewer.wisp vendor/field/peer.wisp vendor/field/paths.wisp >/dev/null
+git -C "$FIELD_VIEW" show "$vcommit:viewer-package.toml.in" > "$out/viewer-package.toml.in"
+rm -f "$out/field-node.wisp" "$out/field-viewer.wisp"
+bad=0
+for p in field-node field-viewer; do
+  got=$(sha256sum "$out/$p.wasm" | cut -d' ' -f1)
+  if [ -n "$print" ]; then echo "$p $got"
+  elif [ "$got" != "$(pin $p)" ]; then echo "build-packages: $p.wasm is $got, not bundle-pin's $(pin $p)"; rm -f "$out/$p.wasm"; bad=1
+  else echo "build-packages: $p.wasm $got (bundle-pin's)"; fi
+done
+exit $bad
