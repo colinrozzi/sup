@@ -22,17 +22,19 @@ ver=$(grep -v '^#' "$H/bundle-pin" | awk '$1 == "theater-repl" {print $2}')
 mkdir -p "$out"; t=$(mktemp -d); trap 'rm -rf "$t"' EXIT
 # the bundler
 url="https://github.com/colinrozzi/wisp/releases/download/$ver/theater-repl-linux-x86_64"
-curl -fsSL --retry 3 -o "$out/theater-repl" "$url"
-got=$(sha256sum "$out/theater-repl" | cut -d' ' -f1)
-[ "$got" = "$(pin theater-repl)" ] || { echo "build-packages: theater-repl $ver is $got, not bundle-pin's $(pin theater-repl)"; rm -f "$out/theater-repl"; exit 1; }
-chmod 755 "$out/theater-repl"
+# everything is made in $t and moved into OUT only once checked, each by a rename: a daemon may be
+# running OUT/theater-repl (install-desktop's), and an executable can't be rewritten in place
+curl -fsSL --retry 3 -o "$t/theater-repl" "$url"
+got=$(sha256sum "$t/theater-repl" | cut -d' ' -f1)
+[ "$got" = "$(pin theater-repl)" ] || { echo "build-packages: theater-repl $ver is $got, not bundle-pin's $(pin theater-repl)"; exit 1; }
+chmod 755 "$t/theater-repl"
 need() { git -C "$1" cat-file -e "$2^{commit}" 2>/dev/null || { echo "build-packages: $1 has no commit $2 ($3)"; exit 1; }; }
 # the node
 need "$FIELD" "$fcommit" "field $ftag"
 NODE="node server store subscribe door forwarder paths idmodel"
 mkdir -p "$t/node/field"
 git -C "$FIELD" archive "$fcommit" $(for f in $NODE; do printf '%s.wisp ' $f; done) | tar -x -C "$t/node/field"
-"$out/theater-repl" bundle "$out/field-node" "$t/node" $(for f in $NODE; do printf 'field/%s.wisp ' $f; done) >/dev/null
+"$t/theater-repl" bundle "$t/field-node" "$t/node" $(for f in $NODE; do printf 'field/%s.wisp ' $f; done) >/dev/null
 # the viewer, and the field commit field-view pins
 need "$FIELD_VIEW" "$vcommit" "field-view"
 vf=$(git -C "$FIELD_VIEW" ls-tree "$vcommit" vendor/field | awk '{print $3}')
@@ -40,14 +42,15 @@ need "$FIELD" "$vf" "field-view's vendor/field"
 mkdir -p "$t/viewer/vendor/field"
 git -C "$FIELD_VIEW" archive "$vcommit" package-start.wisp viewer.wisp | tar -x -C "$t/viewer"
 git -C "$FIELD" archive "$vf" peer.wisp paths.wisp | tar -x -C "$t/viewer/vendor/field"
-"$out/theater-repl" bundle "$out/field-viewer" "$t/viewer" package-start.wisp viewer.wisp vendor/field/peer.wisp vendor/field/paths.wisp >/dev/null
-git -C "$FIELD_VIEW" show "$vcommit:viewer-package.toml.in" > "$out/viewer-package.toml.in"
-rm -f "$out/field-node.wisp" "$out/field-viewer.wisp"
+"$t/theater-repl" bundle "$t/field-viewer" "$t/viewer" package-start.wisp viewer.wisp vendor/field/peer.wisp vendor/field/paths.wisp >/dev/null
+git -C "$FIELD_VIEW" show "$vcommit:viewer-package.toml.in" > "$t/viewer-package.toml.in"
 bad=0
 for p in field-node field-viewer; do
-  got=$(sha256sum "$out/$p.wasm" | cut -d' ' -f1)
+  got=$(sha256sum "$t/$p.wasm" | cut -d' ' -f1)
   if [ -n "$print" ]; then echo "$p $got"
-  elif [ "$got" != "$(pin $p)" ]; then echo "build-packages: $p.wasm is $got, not bundle-pin's $(pin $p)"; rm -f "$out/$p.wasm"; bad=1
+  elif [ "$got" != "$(pin $p)" ]; then echo "build-packages: $p.wasm is $got, not bundle-pin's $(pin $p)"; bad=1
   else echo "build-packages: $p.wasm $got (bundle-pin's)"; fi
 done
-exit $bad
+[ $bad = 0 ] || exit 1   # nothing moved into OUT
+chmod 644 "$t/field-node.wasm" "$t/field-viewer.wasm" "$t/viewer-package.toml.in"
+for f in theater-repl field-node.wasm field-viewer.wasm viewer-package.toml.in; do mv -f "$t/$f" "$out/$f"; done

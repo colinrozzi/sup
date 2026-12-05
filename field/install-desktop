@@ -3,10 +3,15 @@
 #   - its own theater-repl daemon on 127.0.0.1:7791 (systemd --user unit sup-field), root
 #     ~/work/sup-field/root, keys ~/.local/share/sup-field/keys; services: the node
 #     (127.0.0.1:7820) and the peer to server3's node through its gate on :7444;
-#   - in that root: the field's Wisp code at vendor/field/: field-pin's commit, taken from FIELD's
-#     git objects (default the vendor/field submodule) by field-copy; serve-supervisor.wisp
-#     points the client at this node; needs theater-repl v0.1.53+ (its nodes run field-serve; v0.1.9's WISP, v0.1.55, is for the main field's server3 node); the rules, made from rules.in and
-#     the supervisors file;
+#   - the node as a bundled package (experiment 0290): build-packages makes field-node.wasm in
+#     ~/work/sup-field/pkg with the theater-repl bundle-pin names (and refuses unless it comes out
+#     as bundle-pin says), and the node runs from node.toml there (node-package.toml.in), its code
+#     in the package; the daemon runs that same pinned theater-repl (v0.1.61+ runs packaged
+#     services; ~/.local/bin's is colin's, for the main daemon). FIELD (default the vendor/field
+#     submodule) and FIELD_VIEW (~/work/field-view) are checkouts holding the pinned commits;
+#   - in that root: the field's Wisp code at vendor/field/, for the peer (and the supervisor):
+#     field-pin's commit, taken from FIELD's git objects by field-copy; serve-supervisor.wisp
+#     points the client at this node; the rules, made from rules.in and the supervisors file;
 #   - its key sup.desktop, made once: the one id/ registrar, the gate's challenge key, and the
 #     signer of the desktop supervisor's replies and actors/desktop/ (0262);
 #   - the first ids: the commanders file's names and keys, and sup.<machine> for every line of
@@ -16,7 +21,8 @@
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); FIELD=${FIELD:-$H/../vendor/field}
 ROOT=${SUP_ROOT:-$HOME/work/sup-field/root}; KEYS=${SUP_KEYS:-$HOME/.local/share/sup-field/keys}
-TR=${THEATER_REPL:-$HOME/.local/bin/theater-repl}; PORT=${SUP_PORT:-7791}; NODE=${SUP_NODE:-127.0.0.1:7820}
+PKG=${SUP_PKG:-$(dirname "$ROOT")/pkg}; PORT=${SUP_PORT:-7791}; NODE=${SUP_NODE:-127.0.0.1:7820}
+TR=${THEATER_REPL:-$PKG/theater-repl}
 UNIT=${SUP_UNIT-sup-field}   # SUP_UNIT= (empty): no systemd unit; the daemon runs in the background (test-field)
 CMDS=${SUP_COMMANDERS:-$H/commanders}; SUPS=${SUP_SUPERVISORS:-$H/supervisors}
 mkdir -p "$ROOT/vendor/field" "$ROOT/field" "$KEYS"; chmod 700 "$KEYS"
@@ -24,13 +30,20 @@ mkdir -p "$ROOT/vendor/field" "$ROOT/field" "$KEYS"; chmod 700 "$KEYS"
 # and the whole daemon only when its config did, since that ends every actor the supervisor runs
 part() { { case $1 in
   daemon) cat "$ROOT/../daemon.toml" "$HOME/.config/systemd/user/$UNIT.service" ;;
-  node) cat "$ROOT/serve-node.wisp" "$ROOT"/vendor/field/*.wisp ;;
+  node) cat "$PKG/node.toml" "$PKG/field-node.wasm" ;;
   peer) cat "$ROOT/serve-peer.wisp" "$ROOT"/vendor/field/*.wisp ;;
   supervisor) cat "$ROOT/serve-supervisor.wisp" "$ROOT"/sup/* "$ROOT"/vendor/field/*.wisp ;;
   esac 2>/dev/null; true; } | sha256sum; }   # (a part not there yet hashes as empty, not as an error under pipefail)
 declare -A was; for x in daemon node peer supervisor; do was[$x]=$(part $x); done
 "$H/field-copy" "$FIELD" "$ROOT/vendor/field"
-sed "s/127\.0\.0\.1:7820/$NODE/" "$H/serve-node.wisp" > "$ROOT/serve-node.wisp"
+# the node's package, and its manifest: not group- or world-writable, or the daemon refuses it
+mkdir -p "$PKG" "$(dirname "$ROOT")/stores/node"; chmod 755 "$PKG"
+"$H/build-packages" "$PKG"
+sed -e "s|@PACKAGE@|$PKG/field-node.wasm|g" -e "s|@ROOT@|$ROOT|" -e "s|@LISTEN@|$NODE|g" \
+    -e "s|@STORES@|$(dirname "$ROOT")/stores/node|" "$H/node-package.toml.in" > "$PKG/node.toml.new"
+grep -q '@' "$PKG/node.toml.new" && { echo "install-desktop: the node's manifest has an unfilled @...@"; exit 1; }
+chmod 644 "$PKG/node.toml.new"; mv -f "$PKG/node.toml.new" "$PKG/node.toml"
+rm -f "$ROOT/serve-node.wisp"   # the node's start file is in its package now
 sed "s/127\.0\.0\.1:7820/$NODE/" "$H/desktop/serve-peer.wisp" > "$ROOT/serve-peer.wisp"
 printf desktop > "$ROOT/field/node"
 cat > "$ROOT/../daemon.toml" <<TOML
@@ -41,7 +54,7 @@ root = "$ROOT"
 dir = "$KEYS"
 [[service]]
 name = "node"
-start = "serve-node.wisp"
+manifest = "$PKG/node.toml"
 [[service]]
 name = "peer"
 start = "serve-peer.wisp"
