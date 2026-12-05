@@ -18,6 +18,8 @@ export SUP_COMMANDERS=$T/commanders SUP_SUPERVISORS=$T/supervisors
 printf '# test\n' > "$SUP_COMMANDERS"; printf '# test\n' > "$SUP_SUPERVISORS"
 fails=0; fail() { echo "FAIL $*"; fails=$((fails + 1)); }
 out=$("$H/install-desktop" 2>&1) || { echo "$out"; fail "the first install"; exit 1; }
+grep -q 'name = "node"' "$T/daemon.toml" || fail "the install's daemon.toml has no node service"
+grep -q 'name = "supervisor"' "$T/daemon.toml" && fail "an install without SUP_SUPERVISOR=1 added the supervisor service"
 grep -q "^actors/server3/" "$T/root/field/rules" && fail "a rule for server3 before it has a key"
 grep -q "^actors/desktop/ [0-9a-f]\{64\}$" "$T/root/field/rules" || fail "no actors/desktop/ rule: $(cat "$T/root/field/rules")"
 K=$("$TR" -p "$P" new test)

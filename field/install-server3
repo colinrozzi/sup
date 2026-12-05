@@ -49,7 +49,9 @@ allowed_hosts = ["raw.githubusercontent.com", "github.com", "objects.githubuserc
 TOML
 # the supervisor (beck, 0262), once ../supervisor exists
 SUPV=$H/../supervisor
-if [ -f "$SUPV/supervisor.wisp" ]; then
+# only when asked (SUP_SUPERVISOR=1): colin, 12-05, the sup field is built up one component at a
+# time, so by default an install (and so a restart) runs the nodes without a supervisor
+if [ "${SUP_SUPERVISOR:-0}" = 1 ] && [ -f "$SUPV/supervisor.wisp" ]; then
   mkdir -p "$st/root/sup"
   cp "$SUPV/supervisor.wisp" "$st/root/sup/"; cp "$SUPV/serve-supervisor.wisp" "$st/root/"
   { echo "machine server3"; echo "commanders $(awk '!/^#/ && NF {print $1}' "$CMDS" | sort -u | tr '\n' ' ')"

@@ -5,7 +5,7 @@
 #     (127.0.0.1:7820) and the peer to server3's node through its gate on :7444;
 #   - in that root: the field's Wisp code at vendor/field/: field-pin's commit, taken from FIELD's
 #     git objects (default the vendor/field submodule) by field-copy; serve-supervisor.wisp
-#     points the client at this node; needs theater-repl v0.1.52+ (field-pin's WISP); the rules, made from rules.in and
+#     points the client at this node; needs theater-repl v0.1.53+ (its nodes run field-serve; v0.1.9's WISP, v0.1.55, is for the main field's server3 node); the rules, made from rules.in and
 #     the supervisors file;
 #   - its key sup.desktop, made once: the one id/ registrar, the gate's challenge key, and the
 #     signer of the desktop supervisor's replies and actors/desktop/ (0262);
@@ -51,7 +51,9 @@ allowed_hosts = ["raw.githubusercontent.com", "github.com", "objects.githubuserc
 TOML
 # the supervisor (beck, 0262), once ../supervisor exists: its code, its config, its service
 SUPV=$H/../supervisor
-if [ -f "$SUPV/supervisor.wisp" ]; then
+# only when asked (SUP_SUPERVISOR=1): colin, 12-05, the sup field is built up one component at a
+# time, so by default an install (and so a restart) runs the nodes without a supervisor
+if [ "${SUP_SUPERVISOR:-0}" = 1 ] && [ -f "$SUPV/supervisor.wisp" ]; then
   mkdir -p "$ROOT/sup"
   cp "$SUPV/supervisor.wisp" "$ROOT/sup/"; sed "s/127\.0\.0\.1:7820/$NODE/" "$SUPV/serve-supervisor.wisp" > "$ROOT/serve-supervisor.wisp"
   { echo "machine desktop"; echo "commanders $(awk '!/^#/ && NF {print $1}' "$CMDS" | sort -u | tr '\n' ' ')"
