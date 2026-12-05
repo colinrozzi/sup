@@ -6,6 +6,8 @@
 #   - services: the node (127.0.0.1:7820) and the gate (0.0.0.0:7444: TLS with the
 #     new.colinrozzi.com certificate, as today's field's gate on :7443, then a challenge signed by
 #     a key in its field/gate-keys: only the desktop's supervisor, sup.desktop);
+#   - the field viewer (experiment 0266) on 127.0.0.1:8095, read-only, for colin's /personal/f/sup
+#     behind Caddy's forward_auth, under its own manifest /etc/sup-field/viewer.toml (root's);
 #   - ufw allows 7444/tcp;
 #   - its key sup.server3, made once in its own key store; the first run prints the line to add
 #     to the supervisors file (then install-desktop registers it, and a second run of this puts it
@@ -16,6 +18,8 @@
 # field-pin's commit from its git objects, never its working tree, and refuses if it lacks it)
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd); FIELD=${FIELD:-$H/../vendor/field}
+# the field viewer (experiment 0266): a checkout of colinrozzi/field-view with viewer-pin's commit
+FIELD_VIEW=${FIELD_VIEW:-$HOME/work/field-view}
 SSH=${SUP_SSH:-ssh server3}; BASE=/var/lib/sup-field; PORT=7792
 TR=/var/lib/theater-repl/bin/theater-repl; TLS=/etc/theater-repl/tls/new.colinrozzi.com
 CMDS=$H/commanders; SUPS=$H/supervisors
@@ -25,6 +29,15 @@ st=$(mktemp -d); trap 'rm -rf "$st"' EXIT
 mkdir -p "$st/root/vendor/field" "$st/root/field"
 "$H/field-copy" "$FIELD" "$st/root/vendor/field"
 cp "$H/serve-node.wisp" "$H/server3/serve-gate.wisp" "$st/root/"
+# the field viewer (experiment 0266): read-only, for colin's /personal/f/sup through Caddy's
+# forward_auth; under its own manifest (lux): tcp to the node and its own listen address only, no
+# key, no process, no runtime; reads its own files and peer.wisp, writes only viewer/ and viewer-snap/
+"$H/viewer-copy" "$FIELD_VIEW" "$st/view"
+cp "$st/view/viewer.wisp" "$st/view/serve-viewer.wisp" "$st/root/"
+printf 'listen 127.0.0.1:8095\nnode 127.0.0.1:7820\nbase /personal/f/sup\n' > "$st/root/viewer.conf"
+sed -e "s|@ROOT@|$BASE/root|" -e "s|@LISTEN@|127.0.0.1:8095|" -e "s|@NODE@|127.0.0.1:7820|" -e "s|@STORES@|$BASE/stores/viewer|" "$st/view/viewer.toml.in" > "$st/viewer.toml"
+grep -q '@' "$st/viewer.toml" && { echo "install-server3: the viewer's manifest has an unfilled @...@"; exit 1; }
+rm -rf "$st/view"
 printf server3 > "$st/root/field/node"
 echo "sup.desktop $dpub" > "$st/root/field/gate-keys"
 "$H/render-rules" "$H/rules.in" "$SUPS" "$CMDS" > "$st/root/field/rules"
@@ -43,6 +56,10 @@ start = "serve-node.wisp"
 [[service]]
 name = "gate"
 start = "serve-gate.wisp"
+[[service]]
+name = "viewer"
+start = "serve-viewer.wisp"
+manifest = "/etc/sup-field/viewer.toml"
 # the supervisor (0262) fetches manifests from GitHub, and Theater fetches their releases' wasm
 [http]
 allowed_hosts = ["raw.githubusercontent.com", "github.com", "objects.githubusercontent.com", "release-assets.githubusercontent.com"]
@@ -97,6 +114,9 @@ tar -C "$st" -cf - . | $SSH "set -e
   # what the supervisor writes (0262): its state (manifest copies, running actors) and its actors' roots;
   # the root itself, sup/ and the config stay root's (beck, 12-02: without these no spawn worked)
   install -d -o theater -g theater -m 755 $BASE/root/sup-state $BASE/root/actors
+  # the viewer's (0266): its state, the only places it writes; its manifest is root's, outside the root
+  install -d -o theater -g theater -m 755 $BASE/root/viewer $BASE/root/viewer-snap $BASE/stores $BASE/stores/viewer
+  install -d -o root -g root -m 755 /etc/sup-field
   # what each part runs, hashed before and after: only what changed restarts, and the whole daemon
   # only when its config or units did, since that ends every actor the supervisor runs there
   h() { case \$1 in
@@ -104,11 +124,14 @@ tar -C "$st" -cf - . | $SSH "set -e
     node) cat $BASE/root/serve-node.wisp $BASE/root/vendor/field/*.wisp ;;
     gate) cat $BASE/root/serve-gate.wisp $BASE/root/vendor/field/*.wisp ;;
     supervisor) cat $BASE/root/serve-supervisor.wisp $BASE/root/sup/* $BASE/root/vendor/field/*.wisp ;;
+    viewer) cat $BASE/root/serve-viewer.wisp $BASE/root/viewer.wisp $BASE/root/viewer.conf /etc/sup-field/viewer.toml $BASE/root/vendor/field/peer.wisp $BASE/root/vendor/field/paths.wisp ;;
     esac 2>/dev/null | sha256sum; }
-  b_daemon=\$(h daemon); b_node=\$(h node); b_gate=\$(h gate); b_supervisor=\$(h supervisor)
+  b_daemon=\$(h daemon); b_node=\$(h node); b_gate=\$(h gate); b_supervisor=\$(h supervisor); b_viewer=\$(h viewer)
   t=\$(mktemp -d); tar -x -C \$t
   rm -f $BASE/root/vendor/field/*.wisp; install -o root -g root -m 644 \$t/root/vendor/field/*.wisp $BASE/root/vendor/field/
   install -o root -g root -m 644 \$t/root/serve-node.wisp \$t/root/serve-gate.wisp $BASE/root/
+  install -o root -g root -m 644 \$t/root/serve-viewer.wisp \$t/root/viewer.wisp \$t/root/viewer.conf $BASE/root/
+  install -o root -g root -m 644 \$t/viewer.toml /etc/sup-field/viewer.toml
   install -o root -g root -m 644 \$t/daemon.toml $BASE/daemon.toml
   # the trust files are root's, read-only to theater and so to every actor in this daemon (lux)
   install -o root -g root -m 644 \$t/root/field/node \$t/root/field/gate-keys \$t/root/field/rules $BASE/root/field/
@@ -125,7 +148,7 @@ tar -C "$st" -cf - . | $SSH "set -e
     systemctl restart sup-field-local.service; systemctl restart sup-field.service
     echo 'sup-field: the whole daemon (re)started: its actors end, and the supervisor runs them again from its record (sup #12)'
   else
-    for x in node gate supervisor; do
+    for x in node gate supervisor viewer; do
       eval b=\\\$b_\$x; [ \"\$(h \$x)\" = \"\$b\" ] && continue
       runuser -u theater -- $TR -p $PORT stop \$x >/dev/null 2>&1; runuser -u theater -- $TR -p $PORT start \$x >/dev/null && echo \"sup-field: restarted \$x\"
     done
@@ -135,5 +158,5 @@ tar -C "$st" -cf - . | $SSH "set -e
   pub=\$(runuser -u theater -- $TR -p $PORT eval \$s '(match (key-public \"sup.server3\") ((ok p) p) ((err e) (match (key-new \"sup.server3\") ((ok p) p) ((err x) \"\"))))' | tr -d '\"')
   runuser -u theater -- $TR -p $PORT stop \$s >/dev/null 2>&1 || true
   echo \"server3 \$pub\"
-  ss -ltn | grep -E ':(7444|7820|$PORT) '"
+  ss -ltn | grep -E ':(7444|7820|8095|$PORT) '"
 grep -qs "^server3 " "$SUPS" || echo "install-server3: add the 'server3 <key>' line above to field/supervisors, commit it, run install-desktop (registers sup.server3) and this again (server3's rules)"
