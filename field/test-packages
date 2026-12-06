@@ -5,8 +5,10 @@
 # under the manifest the installs render (node-package.toml.in, field-view's viewer-package.toml.in),
 # its wasm root-style 644 beside it. Checks:
 #   - both services run; the node's door answers head, an admit is stored, a sub gets it
-#   - the door and a forwarder run the node's own package, with no filesystem and wisp-crypto
-#     keys = [] (their manifests as the runtime holds them, actor-manifest: the built wasm's, lux)
+#   - the door and a forwarder run the node's own package, with no filesystem, wisp-crypto
+#     keys = [] and process max_processes = 0 (their manifests as the runtime holds them,
+#     actor-manifest: the built wasm's, lux; a block left out would mean the node's grant, which
+#     field tests/test-children-keys shows by probe)
 #   - the viewer's live stream carries the node's event
 #   FIELD=<a field checkout> FIELD_VIEW=<a field-view checkout> field/test-packages [OUT]
 #   (OUT: packages build-packages already built; network: it downloads the pinned theater-repl)
@@ -75,8 +77,9 @@ for name in ("field-door", "field-forwarder"):
     try: m = json.loads(ast.literal_eval('"' + out + '"') if not out.startswith("{") else out)
     except Exception: m = {}
     hs = {h.get("type"): h for h in m.get("handler", [])}
-    check(f"{name}: the node's own package, no filesystem, wisp-crypto keys = []",
-          m.get("package") == pkg and "filesystem" not in hs and hs.get("wisp-crypto", {}).get("keys") == [], out[:300])
+    check(f"{name}: the node's own package, no filesystem, wisp-crypto keys = [], process max_processes = 0",
+          m.get("package") == pkg and "filesystem" not in hs and hs.get("wisp-crypto", {}).get("keys") == []
+          and hs.get("process", {}).get("max_processes") == 0 and hs.get("process", {}).get("allowed_programs") == [], out[:400])
 sub.close()
 # the viewer's snapshot is built once, when it starts (an empty store here); new events reach a
 # page by its live stream, from the start

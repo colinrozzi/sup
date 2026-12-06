@@ -2,5 +2,5 @@
 # release, and its linux binary's sha256), and the sha256 each package comes out as from field-pin
 # and viewer-pin. build-packages refuses on any mismatch; '--print' gives the lines for new pins.
 theater-repl v0.1.61 a147ba837caef56b6d5340fb079710f2b8660204708f2a52c0e81cee6f179e7c
-field-node fde0e20d1051c0ebdad57e81d5dc8a07c403412bc2aecdb9a3a2dc81c828fe59
+field-node aca80134f6b7fafc8b05eff477171ca260760524097be67a2e5b25b7dc1a814d
 field-viewer 288002e0e93f284b779b9b737335d294f45373703de2de8f5c911a98a7a846ee
