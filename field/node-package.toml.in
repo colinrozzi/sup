@@ -1,0 +1,105 @@
+# The supervisors' field node as one bundled package (experiment 0290; field v0.1.13 node.wisp): its
+# code is in the package, so its filesystem holds only its store, field/. It serves through a door on
+# @LISTEN@ (field-package-serve): its door and forwarders are spawned from inline manifests naming
+# this same package, with no filesystem and wisp-crypto keys = [] (field v0.1.10). Grants (lux, 12-05):
+#   - wisp-crypto: only the key it signs its store's seen events with, sup (not sup.<machine>)
+#   - message-server senders children, runtime children only: its door and forwarders, nothing else
+#   - lifecycle monitor = true: its door and forwarders link to it, and end with it (field v0.1.11)
+#   - tcp: its door's listen address, which the door's own grant must be within; no connect
+#   - process: df, which the store runs before keeping a blob
+#   - store: a directory of its own, which the field never uses (it keeps its events in files). A
+#     manifest without a store block keeps its spawner's, here the daemon's whole store, so the node
+#     names an empty one; its door and forwarders, without a block, share that empty store
+# Filled in per install: @PACKAGE@ (field-node.wasm beside this manifest), @ROOT@ (the daemon's
+# root, which holds field/), @LISTEN@ (127.0.0.1:7820), @STORES@ (an empty store directory of its own).
+name = "field-node"
+version = "0.1.0"
+package = "@PACKAGE@"
+initial_state = "start field/node.wisp\narg store sup\narg listen @LISTEN@\narg package @PACKAGE@\narg src field"
+
+[[handler]]
+type = "assembler"
+
+[[handler]]
+type = "filesystem"
+path = "@ROOT@"
+
+[[handler]]
+type = "http-client"
+allowed_hosts = []
+
+[[handler]]
+type = "lifecycle"
+monitor = true
+
+[[handler]]
+type = "message-server"
+senders = ["children"]
+
+[[handler]]
+type = "podman"
+enabled = false
+
+[[handler]]
+type = "process"
+allowed_programs = ["df"]
+max_processes = 2
+
+[[handler]]
+type = "rpc"
+callers = []
+
+[[handler]]
+type = "runtime"
+
+[[handler]]
+type = "self"
+
+[[handler]]
+type = "store"
+base_path = "@STORES@"
+
+[[handler]]
+type = "tcp"
+allowed_listen = ["@LISTEN@"]
+allowed_connect = []
+client_tls = { enabled = true, skip_verify = false, auto_handshake = false }
+
+[[handler]]
+type = "terminal"
+
+[[handler]]
+type = "timer"
+
+[[handler]]
+type = "udp"
+allowed_bind_ports = []
+allowed_peers = []
+allowed_multicast_groups = []
+max_sockets = 0
+
+[[handler]]
+type = "wisp-chain"
+chain = false
+
+[[handler]]
+type = "wisp-crypto"
+keys = ["sup"]
+
+[[handler]]
+type = "wisp-events"
+
+[[handler]]
+type = "wisp-sessions"
+list = false
+
+[[handler]]
+type = "wisp-source"
+
+[permission_policy.file_system]
+type = "restrict"
+config = { read = true, write = true, allowed_paths = ["/field"], write_paths = ["/field"], execute = false }
+
+[permission_policy.runtime]
+type = "restrict"
+config = { inspect = false, mutate = false, children = true }

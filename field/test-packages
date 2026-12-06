@@ -1,0 +1,99 @@
+#!/usr/bin/env bash
+# test-packages: the node and the viewer as bundled packages (experiment 0290), as the installs run
+# them, on a throwaway daemon of the bundle-pin's theater-repl. build-packages builds both (refusing
+# unless they come out as bundle-pin says); each runs as a packaged service (daemon.toml 'manifest =')
+# under the manifest the installs render (node-package.toml.in, field-view's viewer-package.toml.in),
+# its wasm root-style 644 beside it. Checks:
+#   - both services run; the node's door answers head, an admit is stored, a sub gets it
+#   - the door and a forwarder run the node's own package, with no filesystem, wisp-crypto
+#     keys = [] and process max_processes = 0 (their manifests as the runtime holds them,
+#     actor-manifest: the built wasm's, lux; a block left out would mean the node's grant, which
+#     field tests/test-children-keys shows by probe)
+#   - the viewer's live stream carries the node's event
+#   FIELD=<a field checkout> FIELD_VIEW=<a field-view checkout> field/test-packages [OUT]
+#   (OUT: packages build-packages already built; network: it downloads the pinned theater-repl)
+set -u
+H=$(cd "$(dirname "$0")" && pwd)
+T=$(mktemp -d); OUT=${1:-$T/out}
+free() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
+[ -n "${1:-}" ] || "$H/build-packages" "$OUT" || { echo "test-packages: FAILED (build-packages)"; exit 1; }
+TR=$OUT/theater-repl; P=$(free); N=$(free); V=$(free)
+trap '"$TR" -p "$P" down >/dev/null 2>&1; rm -rf "${T:?}"' EXIT
+mkdir -p "$T/root/field" "$T/keys" "$T/etc" "$T/stores/node" "$T/stores/viewer"; chmod 755 "$T/etc"
+install -m 644 "$OUT/field-node.wasm" "$OUT/field-viewer.wasm" "$T/etc/"
+sed -e "s|@PACKAGE@|$T/etc/field-node.wasm|g" -e "s|@ROOT@|$T/root|" -e "s|@LISTEN@|127.0.0.1:$N|g" \
+    -e "s|@STORES@|$T/stores/node|" "$H/node-package.toml.in" > "$T/etc/node.toml"
+sed -e "s|@PACKAGE@|$T/etc/field-viewer.wasm|g" -e "s|@ROOT@|$T/root|" -e "s|@LISTEN@|127.0.0.1:$V|g" \
+    -e "s|@NODE@|127.0.0.1:$N|g" -e "s|@BASE@|/personal/f/sup|" -e "s|@STORES@|$T/stores/viewer|" \
+    "$OUT/viewer-package.toml.in" > "$T/etc/viewer.toml"
+chmod 644 "$T/etc/node.toml" "$T/etc/viewer.toml"
+grep -q '@' "$T/etc/node.toml" "$T/etc/viewer.toml" && { echo "test-packages: FAILED (an unfilled @...@)"; exit 1; }
+cat > "$T/daemon.toml" <<TOML
+[filesystem]
+root = "$T/root"
+[keys]
+dir = "$T/keys"
+[[service]]
+name = "node"
+manifest = "$T/etc/node.toml"
+[[service]]
+name = "viewer"
+manifest = "$T/etc/viewer.toml"
+TOML
+"$TR" -p "$P" --config "$T/daemon.toml" serve > "$T/daemon.log" 2>&1 &
+for i in $(seq 1 40); do ss -ltn | grep -q ":$N " && ss -ltn | grep -q ":$V " && break; sleep 0.25; done
+s=$("$TR" -p "$P" new boot)
+"$TR" -p "$P" eval "$s" '(key-new "sup")' >/dev/null
+python3 -I - "$TR" "$P" "$s" "$N" "$V" "$T/etc/field-node.wasm" <<'PY'
+import ast, hashlib, json, socket, subprocess, sys, time
+tr, port, s, n, v, pkg = sys.argv[1:]
+bad = []
+def check(what, cond, info=""):
+    print(("ok   " if cond else "FAIL ") + what + ("" if cond else f"  ({info})"))
+    if not cond: bad.append(what)
+def run(*a): return subprocess.run([tr, "-p", port, *a], capture_output=True, text=True).stdout
+def ev(f): return run("eval", s, f).strip().strip('"')
+svc = run("services")
+check("the node and the viewer run as packaged services", svc.count(" running ") == 2, svc)
+def ask(data, wait=0.5):
+    c = socket.create_connection(("127.0.0.1", int(n)), timeout=5); c.sendall(data); time.sleep(wait); r = c.recv(300); c.close(); return r
+check("the node's door answers head", ask(b"head\n").startswith(b"ok "))
+W = ev('(match (key-new "w") ((ok p) p) ((err e) e))')
+text = f"field 1\nauthor {W}\nscope x/pkg\nkind x.note\ntime {int(time.time() * 1000)}\nbody 7\npackage"
+eid = hashlib.sha256(text.encode()).hexdigest(); sig = ev(f'(match (sign "w" "{eid}") ((ok v) v) ((err e) e))')
+check("an admit is stored", ask(f"admit {sig} {len(text)}\n".encode() + text.encode()).startswith(b"ok 64"))
+sub = socket.create_connection(("127.0.0.1", int(n)), timeout=5); sub.sendall(b"sub - -\n")
+buf = b""; end = time.time() + 5; sub.settimeout(0.5)
+while time.time() < end and eid.encode() not in buf:
+    try: buf += sub.recv(65536)
+    except socket.timeout: pass
+check("a sub gets it (a forwarder)", eid.encode() in buf, buf[:80])
+kids = {}
+for l in run("list").splitlines():
+    w = l.split()
+    if len(w) >= 4 and w[1] in ("field-door", "field-forwarder"): kids[w[1]] = w[3]
+for name in ("field-door", "field-forwarder"):
+    out = ev(f'(match (actor-manifest "{kids.get(name, "")}") ((ok m) m) ((err e) (string-append "ERR " e)))')
+    try: m = json.loads(ast.literal_eval('"' + out + '"') if not out.startswith("{") else out)
+    except Exception: m = {}
+    hs = {h.get("type"): h for h in m.get("handler", [])}
+    check(f"{name}: the node's own package, no filesystem, wisp-crypto keys = [], process max_processes = 0",
+          m.get("package") == pkg and "filesystem" not in hs and hs.get("wisp-crypto", {}).get("keys") == []
+          and hs.get("process", {}).get("max_processes") == 0 and hs.get("process", {}).get("allowed_programs") == [], out[:400])
+sub.close()
+# the viewer's snapshot is built once, when it starts (an empty store here); new events reach a
+# page by its live stream, from the start
+c = socket.create_connection(("127.0.0.1", int(v)), timeout=5)
+c.sendall(b"GET /personal/f/sup/live?after=- HTTP/1.1\r\nHost: x\r\n\r\n")
+snap = b""; end = time.time() + 15; c.settimeout(0.5)
+while time.time() < end and eid.encode() not in snap:
+    try:
+        d = c.recv(65536)
+        if not d: break
+        snap += d
+    except socket.timeout: pass
+c.close()
+check("the viewer's live stream carries the node's event", b" 200 " in snap[:20] and eid.encode() in snap, snap[-400:])
+sys.exit(1 if bad else 0)
+PY
+[ $? = 0 ] && echo "test-packages: ok" || { echo "test-packages: FAILED"; tail -5 "$T/daemon.log"; exit 1; }

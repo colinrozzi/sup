@@ -11,6 +11,15 @@ the chat-and-work field is untouched.
   `sup-field`), root `/var/lib/sup-field/root`. Its node is 127.0.0.1:7820 and its gate
   0.0.0.0:7444 (TLS with the new.colinrozzi.com certificate, then a challenge from a key in
   `field/gate-keys`: only `sup.desktop`).
+- **Packages** (experiment 0290): each node, and server3's viewer, runs as a bundled package: the
+  Wisp actor with its code built in, started from one manifest (`node-package.toml.in`; field-view's
+  `viewer-package.toml.in`). `build-packages` builds them with the theater-repl `bundle-pin` names,
+  from `field-pin`'s and `viewer-pin`'s commits, and refuses unless each comes out with bundle-pin's
+  sha256 (a bundle is reproducible). On server3 each wasm is root 644 in /etc/sup-field beside its
+  manifest; on the desktop they're in `~/work/sup-field/pkg`. Both daemons run that pinned
+  theater-repl (server3's at /var/lib/sup-field/bin, root 755, checked by sha there too; tova, 12-05),
+  so a package's interpreter and the handlers of the daemon running it move together. A node serves through a door on 7820 (field-package-serve); the peer and the
+  gate are start files, as before. `test-packages` runs both packages as the installs do.
 - **Rules** (`rules.in`, made into each node's `field/rules` by `render-rules`):
   - `id/`: only `sup.desktop` registers ids, and every registered name is protected (only
     `sup.desktop` adds or retires its keys).

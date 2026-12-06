@@ -6,14 +6,16 @@
 #   - sup/<machine>: a registered id may write, an unregistered key may not;
 #   - actors/<machine>/: only that machine's supervisor key, not a commander, not another machine's;
 #   - id/: only sup.desktop registers; a commander can't register anyone.
-#   test-field [FIELD]   (FIELD: a field checkout at field-pin, default the vendor/field submodule)
+#   test-field [FIELD]   (FIELD: a field checkout at field-pin, default the vendor/field submodule;
+#   FIELD_VIEW: a field-view checkout at viewer-pin, default ~/work/field-view; network: the install
+#   fetches the pinned theater-repl)
 set -u
 H=$(cd "$(dirname "$0")" && pwd); export FIELD=${1:-${FIELD:-$H/../vendor/field}}
-TR=${THEATER_REPL:-$HOME/.local/bin/theater-repl}
 free() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 T=$(mktemp -d); P=$(free); N=$(free)
+TR=$T/pkg/theater-repl   # the bundle-pin's, which the install fetches (its node runs as a package, 0290)
 trap '"$TR" -p "$P" down >/dev/null 2>&1; rm -rf "${T:?}"' EXIT   # our own daemon only: its port was free
-export SUP_ROOT=$T/root SUP_KEYS=$T/keys SUP_PORT=$P SUP_NODE=127.0.0.1:$N SUP_UNIT= THEATER_REPL=$TR
+export SUP_ROOT=$T/root SUP_KEYS=$T/keys SUP_PKG=$T/pkg SUP_PORT=$P SUP_NODE=127.0.0.1:$N SUP_UNIT=
 export SUP_COMMANDERS=$T/commanders SUP_SUPERVISORS=$T/supervisors
 printf '# test\n' > "$SUP_COMMANDERS"; printf '# test\n' > "$SUP_SUPERVISORS"
 fails=0; fail() { echo "FAIL $*"; fails=$((fails + 1)); }
