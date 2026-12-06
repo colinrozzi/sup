@@ -21,7 +21,9 @@ H=$(cd "$(dirname "$0")" && pwd); FIELD=${FIELD:-$H/../vendor/field}
 # the field viewer (experiment 0266): a checkout of colinrozzi/field-view with viewer-pin's commit
 FIELD_VIEW=${FIELD_VIEW:-$HOME/work/field-view}
 SSH=${SUP_SSH:-ssh server3}; BASE=/var/lib/sup-field; PORT=7792
-TR=/var/lib/theater-repl/bin/theater-repl; TLS=/etc/theater-repl/tls/new.colinrozzi.com
+# the daemon runs its own theater-repl, bundle-pin's (tova, 12-05): the sup field pins its own
+# runtime, apart from server3's shared one (/var/lib/theater-repl/bin), which moves on its own schedule
+TR=$BASE/bin/theater-repl; TLS=/etc/theater-repl/tls/new.colinrozzi.com
 CMDS=$H/commanders; SUPS=$H/supervisors
 dpub=$(awk '$1 == "desktop" {print $2}' "$SUPS")
 [ ${#dpub} = 64 ] || { echo "install-server3: the supervisors file has no desktop key: run install-desktop first"; exit 1; }
@@ -40,14 +42,14 @@ cp "$H/server3/serve-gate.wisp" "$st/root/"
 #     read-only, for colin's /personal/f/sup through Caddy's forward_auth; tcp to the node and its
 #     own listen address only, no key, no process, no runtime; writes only viewer/ and viewer-snap/
 "$H/build-packages" "$st/pkg"
-RUNTIME=$(grep -v '^#' "$H/bundle-pin" | awk '$1 == "theater-repl" {print $2}')
+TSHA=$(grep -v '^#' "$H/bundle-pin" | awk '$1 == "theater-repl" {print $NF}')
 sed -e "s|@PACKAGE@|/etc/sup-field/field-node.wasm|g" -e "s|@ROOT@|$BASE/root|" -e "s|@LISTEN@|127.0.0.1:7820|g" \
-    -e "s|@STORES@|$BASE/stores/node|" "$H/node-package.toml.in" > "$st/node.toml"
+    "$H/node-package.toml.in" > "$st/node.toml"
 sed -e "s|@PACKAGE@|/etc/sup-field/field-viewer.wasm|g" -e "s|@ROOT@|$BASE/root|" -e "s|@LISTEN@|127.0.0.1:8095|g" \
     -e "s|@NODE@|127.0.0.1:7820|g" -e "s|@BASE@|/personal/f/sup|" -e "s|@STORES@|$BASE/stores/viewer|" \
     "$st/pkg/viewer-package.toml.in" > "$st/viewer.toml"
 grep -q '@' "$st/node.toml" "$st/viewer.toml" && { echo "install-server3: a manifest has an unfilled @...@"; exit 1; }
-mv "$st/pkg/field-node.wasm" "$st/pkg/field-viewer.wasm" "$st/"; rm -rf "$st/pkg"
+mv "$st/pkg/field-node.wasm" "$st/pkg/field-viewer.wasm" "$st/pkg/theater-repl" "$st/"; rm -rf "$st/pkg"
 printf server3 > "$st/root/field/node"
 echo "sup.desktop $dpub" > "$st/root/field/gate-keys"
 "$H/render-rules" "$H/rules.in" "$SUPS" "$CMDS" > "$st/root/field/rules"
@@ -115,10 +117,6 @@ WantedBy=multi-user.target
 SVC
 # the code and config are root's (theater can't change what runs); the store and keys are theater's
 tar -C "$st" -cf - . | $SSH "set -e
-  # packaged services need theater-repl $RUNTIME or newer in the daemon that runs them: refuse,
-  # changing nothing, until server3's runtime has it (lux: the runtime goes first)
-  have=\$($TR --version | awk '{print \$2}')
-  [ \"\$(printf '%s\\n%s\\n' $RUNTIME \$have | sort -V | head -1)\" = $RUNTIME ] || { echo \"install-server3: server3's theater-repl is \$have; the packages need $RUNTIME or newer (the runtime unit first)\"; exit 1; }
   install -d -o root -g root -m 755 $BASE $BASE/root $BASE/root/vendor $BASE/root/vendor/field
   # field/ is root:theater 1775, as today's field's (lux): the node creates its own files (group write),
   # and the sticky bit stops theater renaming or deleting root's rules, gate-keys and node files
@@ -128,12 +126,12 @@ tar -C "$st" -cf - . | $SSH "set -e
   # the root itself, sup/ and the config stay root's (beck, 12-02: without these no spawn worked)
   install -d -o theater -g theater -m 755 $BASE/root/sup-state $BASE/root/actors
   # the viewer's (0266): its state, the only places it writes; its manifest is root's, outside the root
-  install -d -o theater -g theater -m 755 $BASE/root/viewer $BASE/root/viewer-snap $BASE/stores $BASE/stores/viewer $BASE/stores/node
+  install -d -o theater -g theater -m 755 $BASE/root/viewer $BASE/root/viewer-snap $BASE/stores $BASE/stores/viewer
   install -d -o root -g root -m 755 /etc/sup-field
   # what each part runs, hashed before and after: only what changed restarts, and the whole daemon
   # only when its config or units did, since that ends every actor the supervisor runs there
   h() { case \$1 in
-    daemon) cat $BASE/daemon.toml /etc/systemd/system/sup-field.service /etc/systemd/system/sup-field-local.service ;;
+    daemon) cat $BASE/daemon.toml /etc/systemd/system/sup-field.service /etc/systemd/system/sup-field-local.service $TR ;;
     node) cat /etc/sup-field/node.toml /etc/sup-field/field-node.wasm ;;
     gate) cat $BASE/root/serve-gate.wisp $BASE/root/vendor/field/*.wisp ;;
     supervisor) cat $BASE/root/serve-supervisor.wisp $BASE/root/sup/* $BASE/root/vendor/field/*.wisp ;;
@@ -141,6 +139,11 @@ tar -C "$st" -cf - . | $SSH "set -e
     esac 2>/dev/null | sha256sum; }
   b_daemon=\$(h daemon); b_node=\$(h node); b_gate=\$(h gate); b_supervisor=\$(h supervisor); b_viewer=\$(h viewer)
   t=\$(mktemp -d); tar -x -C \$t
+  # the daemon's binary, bundle-pin's: checked again here, then root 755, put in place by a rename
+  # (the running daemon's executable can't be rewritten in place)
+  [ \"\$(sha256sum \$t/theater-repl | cut -d' ' -f1)\" = $TSHA ] || { echo 'install-server3: the theater-repl sent is not bundle-pin'\\''s'; exit 1; }
+  install -d -o root -g root -m 755 $BASE/bin
+  install -o root -g root -m 755 \$t/theater-repl $TR.new; mv -f $TR.new $TR
   rm -f $BASE/root/vendor/field/*.wisp; install -o root -g root -m 644 \$t/root/vendor/field/*.wisp $BASE/root/vendor/field/
   install -o root -g root -m 644 \$t/root/serve-gate.wisp $BASE/root/
   # the packages and their manifests, root's; the start files they replace go

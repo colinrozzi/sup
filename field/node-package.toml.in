@@ -7,8 +7,10 @@
 #   - lifecycle monitor = true: its door and forwarders link to it, and end with it (field v0.1.11)
 #   - tcp: its door's listen address, which the door's own grant must be within; no connect
 #   - process: df, which the store runs before keeping a blob
+#   - no store handler: the field keeps its events in files, and a child without a block would get
+#     its spawner's store (as it would a process grant; lux, 12-05)
 # Filled in per install: @PACKAGE@ (field-node.wasm beside this manifest), @ROOT@ (the daemon's
-# root, which holds field/), @LISTEN@ (127.0.0.1:7820), @STORES@ (a store directory of its own).
+# root, which holds field/), @LISTEN@ (127.0.0.1:7820).
 name = "field-node"
 version = "0.1.0"
 package = "@PACKAGE@"
@@ -51,10 +53,6 @@ type = "runtime"
 
 [[handler]]
 type = "self"
-
-[[handler]]
-type = "store"
-base_path = "@STORES@"
 
 [[handler]]
 type = "tcp"

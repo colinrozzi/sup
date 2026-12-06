@@ -17,10 +17,10 @@ free() { python3 -c 'import socket; s = socket.socket(); s.bind(("127.0.0.1", 0)
 [ -n "${1:-}" ] || "$H/build-packages" "$OUT" || { echo "test-packages: FAILED (build-packages)"; exit 1; }
 TR=$OUT/theater-repl; P=$(free); N=$(free); V=$(free)
 trap '"$TR" -p "$P" down >/dev/null 2>&1; rm -rf "${T:?}"' EXIT
-mkdir -p "$T/root/field" "$T/keys" "$T/etc" "$T/stores/node" "$T/stores/viewer"; chmod 755 "$T/etc"
+mkdir -p "$T/root/field" "$T/keys" "$T/etc" "$T/stores/viewer"; chmod 755 "$T/etc"
 install -m 644 "$OUT/field-node.wasm" "$OUT/field-viewer.wasm" "$T/etc/"
 sed -e "s|@PACKAGE@|$T/etc/field-node.wasm|g" -e "s|@ROOT@|$T/root|" -e "s|@LISTEN@|127.0.0.1:$N|g" \
-    -e "s|@STORES@|$T/stores/node|" "$H/node-package.toml.in" > "$T/etc/node.toml"
+    "$H/node-package.toml.in" > "$T/etc/node.toml"
 sed -e "s|@PACKAGE@|$T/etc/field-viewer.wasm|g" -e "s|@ROOT@|$T/root|" -e "s|@LISTEN@|127.0.0.1:$V|g" \
     -e "s|@NODE@|127.0.0.1:$N|g" -e "s|@BASE@|/personal/f/sup|" -e "s|@STORES@|$T/stores/viewer|" \
     "$OUT/viewer-package.toml.in" > "$T/etc/viewer.toml"

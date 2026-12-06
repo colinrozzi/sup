@@ -16,8 +16,9 @@ the chat-and-work field is untouched.
   `viewer-package.toml.in`). `build-packages` builds them with the theater-repl `bundle-pin` names,
   from `field-pin`'s and `viewer-pin`'s commits, and refuses unless each comes out with bundle-pin's
   sha256 (a bundle is reproducible). On server3 each wasm is root 644 in /etc/sup-field beside its
-  manifest; on the desktop they're in `~/work/sup-field/pkg`, and the desktop's daemon runs that
-  pinned theater-repl. A node serves through a door on 7820 (field-package-serve); the peer and the
+  manifest; on the desktop they're in `~/work/sup-field/pkg`. Both daemons run that pinned
+  theater-repl (server3's at /var/lib/sup-field/bin, root 755, checked by sha there too; tova, 12-05),
+  so a package's interpreter and the handlers of the daemon running it move together. A node serves through a door on 7820 (field-package-serve); the peer and the
   gate are start files, as before. `test-packages` runs both packages as the installs do.
 - **Rules** (`rules.in`, made into each node's `field/rules` by `render-rules`):
   - `id/`: only `sup.desktop` registers ids, and every registered name is protected (only
