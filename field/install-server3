@@ -44,7 +44,7 @@ cp "$H/server3/serve-gate.wisp" "$st/root/"
 "$H/build-packages" "$st/pkg"
 TSHA=$(grep -v '^#' "$H/bundle-pin" | awk '$1 == "theater-repl" {print $NF}')
 sed -e "s|@PACKAGE@|/etc/sup-field/field-node.wasm|g" -e "s|@ROOT@|$BASE/root|" -e "s|@LISTEN@|127.0.0.1:7820|g" \
-    "$H/node-package.toml.in" > "$st/node.toml"
+    -e "s|@STORES@|$BASE/stores/node|" "$H/node-package.toml.in" > "$st/node.toml"
 sed -e "s|@PACKAGE@|/etc/sup-field/field-viewer.wasm|g" -e "s|@ROOT@|$BASE/root|" -e "s|@LISTEN@|127.0.0.1:8095|g" \
     -e "s|@NODE@|127.0.0.1:7820|g" -e "s|@BASE@|/personal/f/sup|" -e "s|@STORES@|$BASE/stores/viewer|" \
     "$st/pkg/viewer-package.toml.in" > "$st/viewer.toml"
@@ -126,7 +126,7 @@ tar -C "$st" -cf - . | $SSH "set -e
   # the root itself, sup/ and the config stay root's (beck, 12-02: without these no spawn worked)
   install -d -o theater -g theater -m 755 $BASE/root/sup-state $BASE/root/actors
   # the viewer's (0266): its state, the only places it writes; its manifest is root's, outside the root
-  install -d -o theater -g theater -m 755 $BASE/root/viewer $BASE/root/viewer-snap $BASE/stores $BASE/stores/viewer
+  install -d -o theater -g theater -m 755 $BASE/root/viewer $BASE/root/viewer-snap $BASE/stores $BASE/stores/viewer $BASE/stores/node
   install -d -o root -g root -m 755 /etc/sup-field
   # what each part runs, hashed before and after: only what changed restarts, and the whole daemon
   # only when its config or units did, since that ends every actor the supervisor runs there

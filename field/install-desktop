@@ -37,10 +37,10 @@ part() { { case $1 in
 declare -A was; for x in daemon node peer supervisor; do was[$x]=$(part $x); done
 "$H/field-copy" "$FIELD" "$ROOT/vendor/field"
 # the node's package, and its manifest: not group- or world-writable, or the daemon refuses it
-mkdir -p "$PKG"; chmod 755 "$PKG"
+mkdir -p "$PKG" "$(dirname "$ROOT")/stores/node"; chmod 755 "$PKG"
 "$H/build-packages" "$PKG"
 sed -e "s|@PACKAGE@|$PKG/field-node.wasm|g" -e "s|@ROOT@|$ROOT|" -e "s|@LISTEN@|$NODE|g" \
-    "$H/node-package.toml.in" > "$PKG/node.toml.new"
+    -e "s|@STORES@|$(dirname "$ROOT")/stores/node|" "$H/node-package.toml.in" > "$PKG/node.toml.new"
 grep -q '@' "$PKG/node.toml.new" && { echo "install-desktop: the node's manifest has an unfilled @...@"; exit 1; }
 chmod 644 "$PKG/node.toml.new"; mv -f "$PKG/node.toml.new" "$PKG/node.toml"
 rm -f "$ROOT/serve-node.wisp"   # the node's start file is in its package now
