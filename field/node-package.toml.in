@@ -86,6 +86,13 @@ chain = false
 type = "wisp-crypto"
 keys = ["sup"]
 
+# theater:simple/keys (wisp v0.1.66, experiment 0305): the same grant. An actor with no keys block
+# has no keys, and theater-repl from v0.1.66 ignores the wisp-crypto block above; an older one
+# ignores this. The two lists stay equal until the wisp-crypto block is dropped (0305 step C).
+[[handler]]
+type = "keys"
+keys = ["sup"]
+
 [[handler]]
 type = "wisp-events"
 

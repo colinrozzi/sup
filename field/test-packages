@@ -44,6 +44,16 @@ TOML
 for i in $(seq 1 40); do ss -ltn | grep -q ":$N " && ss -ltn | grep -q ":$V " && break; sleep 0.25; done
 s=$("$TR" -p "$P" new boot)
 "$TR" -p "$P" eval "$s" '(key-new "sup")' >/dev/null
+# 0305: the node's keys block lists exactly its wisp-crypto keys, so it signs on either runtime
+python3 -I - "$H/node-package.toml.in" <<'PY' || exit 1
+import sys, tomllib
+h = tomllib.loads(open(sys.argv[1]).read().replace("@", "x")).get("handler", [])
+k = [b.get("keys") for b in h if b.get("type") == "keys"]
+w = [b.get("keys") for b in h if b.get("type") == "wisp-crypto"]
+ok = len(k) == 1 and k == w
+print(("ok   " if ok else "FAIL ") + "node-package: its keys block lists exactly its wisp-crypto keys" + ("" if ok else f"  ({k} {w})"))
+sys.exit(0 if ok else 1)
+PY
 python3 -I - "$TR" "$P" "$s" "$N" "$V" "$T/etc/field-node.wasm" <<'PY'
 import ast, hashlib, json, socket, subprocess, sys, time
 tr, port, s, n, v, pkg = sys.argv[1:]
