@@ -1,6 +1,6 @@
 # the bundled packages this repo installs (experiment 0290): the theater-repl that builds them (its
 # release, and its linux binary's sha256), and the sha256 each package comes out as from field-pin
 # and viewer-pin. build-packages refuses on any mismatch; '--print' gives the lines for new pins.
-theater-repl v0.1.67 091787257aa5c362a1ea591ac3892269253d96cf796191780e60d2dda8a7f7f8
-field-node 1285bd310a76e3fdcd4fac9ab6b42a5917e684c2095c4e16191c09f2081ebdf4
-field-viewer ed0ab68d5b568eeed22474beca31109919dc56dfc1b735f720fd7c687da85827
+theater-repl v0.1.71 36abab5ac8e7231a33c6a335d277b7e27026b36b8d2fd0b719e18cd199dd4efb
+field-node c94324a9a36a4f5bde2023e6c19f0075b52afdf36016a70aac82ce315d870172
+field-viewer da320ecde766d803f8565ce6263893bd225b59aef2e91d9cc425d5433a0b9c1e
